@@ -37,6 +37,16 @@ local function setup_autocmds()
       if not vim.w[w].agy_pad_side then
         layout.prev_win = w
       end
+      local buf = vim.api.nvim_win_get_buf(w)
+      if vim.b[buf].is_antigravity_terminal then
+        if vim.fn.mode() == "t" or terminal.is_at_bottom(w, buf) then
+          vim.schedule(function()
+            if vim.api.nvim_get_current_win() ~= w then
+              terminal.scroll_to_bottom(w, buf)
+            end
+          end)
+        end
+      end
     end,
   })
 
@@ -192,9 +202,11 @@ local function setup_autocmds()
             if layout.has_other_normal_win(win) then
               layout.save_width(vim.api.nvim_win_get_width(win))
             end
-            vim.schedule(function()
-              terminal.scroll_to_bottom(win, buf)
-            end)
+            if vim.fn.mode() == "t" or terminal.is_at_bottom(win, buf) then
+              vim.schedule(function()
+                terminal.scroll_to_bottom(win, buf)
+              end)
+            end
           end
         end
       end

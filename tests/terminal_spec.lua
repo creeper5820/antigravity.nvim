@@ -262,7 +262,7 @@ return {
     end,
   },
   {
-    name = "resizing agy window keeps cursor anchored at bottom instead of top",
+    name = "leaving or resizing agy snaps to bottom from input zone, preserves manual scrollback",
     fn = function()
       reset_editor()
       local tmp = vim.fn.tempname()
@@ -284,18 +284,39 @@ return {
         return vim.api.nvim_buf_line_count(agy_buf) >= 150
       end, 20)
       vim.cmd("stopinsert")
-      -- Simulate cursor jumped to line 1 before resize
-      vim.api.nvim_win_set_cursor(agy_win, { 1, 0 })
+      local last = vim.api.nvim_buf_line_count(agy_buf)
+
+      -- 1. Cursor at input box (last - 2), leave agy -> snaps to last line for native auto-follow
+      vim.api.nvim_win_set_cursor(agy_win, { last - 2, 0 })
+      vim.cmd("wincmd h")
+      local snapped = vim.wait(200, function()
+        return vim.api.nvim_win_get_cursor(agy_win)[1] == last
+      end, 20)
+      assert(snapped, "expected agy cursor snapped to bottom line " .. last .. " on WinLeave")
+
+      -- 2. Manually scrolled up to line 20 in normal mode, leave agy -> stays at line 20
+      vim.api.nvim_set_current_win(agy_win)
+      vim.cmd("stopinsert")
+      vim.api.nvim_win_set_cursor(agy_win, { 20, 0 })
+      vim.cmd("wincmd h")
+      vim.wait(100, function()
+        return false
+      end)
+      assert(vim.api.nvim_win_get_cursor(agy_win)[1] == 20, "manual scrollback at line 20 must be preserved")
+
+      -- 3. Resize while at input box (last - 2) -> snaps to last line
+      vim.api.nvim_set_current_win(agy_win)
+      vim.cmd("stopinsert")
+      vim.api.nvim_win_set_cursor(agy_win, { last - 2, 0 })
       vim.wait(200, function()
         return false
       end)
       vim.cmd("vertical resize 72")
       vim.api.nvim_exec_autocmds("WinResized", { data = { windows = { agy_win } } })
-      local last = vim.api.nvim_buf_line_count(agy_buf)
       local ok = vim.wait(200, function()
         return vim.api.nvim_win_get_cursor(agy_win)[1] == last
       end, 20)
-      assert(ok, "expected agy cursor anchored at bottom line " .. last .. ", got " .. vim.api.nvim_win_get_cursor(agy_win)[1])
+      assert(ok, "expected agy cursor anchored at bottom line " .. last .. " after resize")
 
       vim.fn.delete(tmp, "rf")
     end,

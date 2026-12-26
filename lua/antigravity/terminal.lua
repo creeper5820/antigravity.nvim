@@ -52,6 +52,15 @@ function M.configure_win(win, buf)
   end
 end
 
+function M.is_at_bottom(win, buf, threshold)
+  if not (win and vim.api.nvim_win_is_valid(win) and buf and vim.api.nvim_buf_is_valid(buf)) then
+    return false
+  end
+  local last = vim.api.nvim_buf_line_count(buf)
+  local lnum = vim.api.nvim_win_get_cursor(win)[1]
+  return (last - lnum) <= (threshold or 6)
+end
+
 function M.scroll_to_bottom(win, buf)
   if not (win and vim.api.nvim_win_is_valid(win) and buf and vim.api.nvim_buf_is_valid(buf)) then
     return
@@ -76,11 +85,14 @@ function M.restore_width()
   layout.lock_layout(120)
   pcall(function()
     if agy_win ~= -1 and vim.api.nvim_win_is_valid(agy_win) and layout.has_other_normal_win(agy_win) then
+      local at_bottom = vim.fn.mode() == "t" or M.is_at_bottom(agy_win, buf)
       local target = layout.load_width()
       if vim.api.nvim_win_get_width(agy_win) ~= target then
         vim.api.nvim_win_set_width(agy_win, target)
       end
-      M.scroll_to_bottom(agy_win, buf)
+      if at_bottom then
+        M.scroll_to_bottom(agy_win, buf)
+      end
     end
     if layout.margin_state.plan_win and vim.api.nvim_win_is_valid(layout.margin_state.plan_win) then
       layout.sync_plan_margins(layout.margin_state.plan_win)
