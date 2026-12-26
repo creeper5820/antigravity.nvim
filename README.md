@@ -7,7 +7,7 @@
 [![Neovim](https://img.shields.io/badge/Neovim-0.10%2B-57A143?style=for-the-badge&logo=neovim&logoColor=white)](https://neovim.io)
 [![Lua](https://img.shields.io/badge/Lua-2C2D72?style=for-the-badge&logo=lua&logoColor=white)](https://www.lua.org)
 [![LazyVim](https://img.shields.io/badge/LazyVim-Ready-89B4FA?style=for-the-badge&logo=neovim&logoColor=1E1E2E)](https://www.lazyvim.org)
-[![Zero Config](https://img.shields.io/badge/Zero_Global_Config-100%25_Self--Contained-A6E3A1?style=for-the-badge)](#)
+[![Tests](https://img.shields.io/github/actions/workflow/status/creeper5820/antigravity.nvim/test.yml?branch=main&style=for-the-badge&label=Tests)](https://github.com/creeper5820/antigravity.nvim/actions)
 
 右侧固定侧边栏 · 宽度永久记忆 · 自动居中渲染计划 · 交互式行内评审回传
 
@@ -118,6 +118,31 @@ require("antigravity").setup({
 - **恢复旧会话不乱弹**：启动终端时记录 `term_start_time`，恢复历史会话回放旧消息时仅绑定 `conv-id` 供选择器标记 `[current]`，只对 `mtime >= term_start_time` 的新/更新计划自动弹窗。
 - **无感跨过居中留白**：宽屏下计划左右两侧的透明留白窗自带 `WinEnter` 焦点透传，`<C-h>` / `<C-l>` 直接在 Explorer ↔ 计划正文 ↔ `agy` 之间丝滑跳转；切到其他代码 tab 时自动销毁留白恢复全宽。
 - **不影响普通 Markdown 编辑**：对 `render-markdown.nvim` 的 `anti_conceal = false` 和 `vim.diagnostic` 禁用仅作用于只读计划 buffer，平时编辑 Markdown 体验原封不动。
+
+---
+
+## 🏗️ 项目结构与测试
+
+```text
+lua/antigravity/
+├── init.lua       # 公开 API 门面、autocmd / 命令 / 快捷键装配
+├── config.lua     # 默认配置与合并管理
+├── layout.lua     # 宽度持久化、布局锁、计划居中留白、会话临时缓存清理
+├── terminal.lua   # agy 侧边栏、foldcolumn 零溢出留白、on_stdout 隔离捕获
+├── plan.lua       # nofile 只读计划视图、render-markdown 集成与计划选择器
+└── comments.lua   # 光标下多行悬浮评论编辑器、虚拟行渲染与增删改查
+tests/
+├── run.lua           # 零依赖无头 Neovim 测试运行器
+├── terminal_spec.lua # 侧边栏属性、PTY 宽度、sidescrolloff、缩放免疫、on_stdout
+├── plan_spec.lua     # nofile 视图、居中留白、焦点透传、会话清理
+└── comments_spec.lua # 悬浮评论编辑器、编辑/删除/跳转、提交清空
+```
+
+本地运行全套自动化测试：
+
+```sh
+make test
+```
 
 ---
 

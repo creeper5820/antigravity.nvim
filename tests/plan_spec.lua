@@ -1,0 +1,156 @@
+local agy = require("antigravity")
+local layout = require("antigravity.layout")
+
+local function reset_editor()
+  layout.clear_plan_margins()
+  vim.cmd("silent! tabonly! | silent! only!")
+  vim.cmd("enew!")
+  local cur = vim.api.nvim_get_current_buf()
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if b ~= cur and vim.api.nvim_buf_is_valid(b) then
+      pcall(vim.api.nvim_buf_delete, b, { force = true })
+    end
+  end
+end
+
+return {
+  {
+    name = "nofile plan buffer, centered 96-col margins, concealcursor, diagnostics off, live reload",
+    fn = function()
+      reset_editor()
+      local tmp = vim.fn.tempname()
+      local brain = tmp .. "/brain"
+      local conv_dir = brain .. "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+      vim.fn.mkdir(conv_dir, "p")
+      local plan_path = conv_dir .. "/demo_plan.md"
+      vim.fn.writefile({ "# Plan v1", "", "Body text" }, plan_path)
+      local state_file = tmp .. "/width"
+      vim.fn.writefile({ "60" }, state_file)
+
+      vim.o.columns = 220
+      vim.o.lines = 50
+      agy.setup({
+        cmd = { "sh", "-c", "sleep 2" },
+        brain_dir = brain,
+        state_file = state_file,
+        plan_max_width = 96,
+      })
+
+      agy.toggle()
+      local agy_win = vim.api.nvim_get_current_win()
+
+      assert(agy.open_plan(plan_path) == true)
+      local pwin = vim.api.nvim_get_current_win()
+      local pbuf = vim.api.nvim_get_current_buf()
+      assert(vim.bo[pbuf].buftype == "nofile", "expected buftype=nofile")
+      assert(vim.bo[pbuf].readonly == true and vim.bo[pbuf].modifiable == false)
+      assert(vim.bo[pbuf].filetype == "markdown")
+      assert(vim.wo[pwin].conceallevel == 2 and vim.wo[pwin].concealcursor == "nvic")
+      assert(vim.diagnostic.is_enabled({ bufnr = pbuf }) == false)
+      assert(vim.api.nvim_win_get_width(pwin) == 96, "expected centered width 96")
+
+      -- Margin focus passthrough
+      vim.cmd("wincmd l")
+      assert(vim.api.nvim_get_current_win() == agy_win, "wincmd l should skip right margin to agy")
+      vim.cmd("wincmd h")
+      assert(vim.api.nvim_get_current_win() == pwin, "wincmd h should skip right margin to plan")
+
+      -- Reload on disk update reuses buffer
+      vim.fn.writefile({ "# Plan v2", "Updated" }, plan_path)
+      assert(agy.open_plan(plan_path) == true)
+      assert(vim.api.nvim_get_current_buf() == pbuf)
+      assert(vim.api.nvim_buf_get_lines(pbuf, 0, 1, false)[1] == "# Plan v2")
+
+      -- Switching to regular buffer clears margins
+      vim.cmd("enew")
+      vim.wait(100, function()
+        return #vim.api.nvim_list_wins() == 2
+      end, 20)
+      assert(#vim.api.nvim_list_wins() == 2, "margins should clear on regular buffer")
+
+      vim.fn.delete(tmp, "rf")
+    end,
+  },
+  {
+    name = "closing sole plan buffer via q keeps main window and agy width intact",
+    fn = function()
+      reset_editor()
+      local tmp = vim.fn.tempname()
+      local brain = tmp .. "/brain"
+      local conv_dir = brain .. "/bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+      vim.fn.mkdir(conv_dir, "p")
+      local plan_path = conv_dir .. "/sole_plan.md"
+      vim.fn.writefile({ "# Sole" }, plan_path)
+      local state_file = tmp .. "/width"
+      vim.fn.writefile({ "60" }, state_file)
+
+      vim.o.columns = 200
+      vim.o.lines = 40
+      agy.setup({
+        cmd = { "sh", "-c", "sleep 2" },
+        brain_dir = brain,
+        state_file = state_file,
+      })
+
+      agy.toggle()
+      local agy_win = vim.api.nvim_get_current_win()
+      local agy_buf = vim.api.nvim_get_current_buf()
+      agy.open_plan(plan_path)
+      local pbuf = vim.api.nvim_get_current_buf()
+
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if b ~= pbuf and b ~= agy_buf and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
+          pcall(vim.api.nvim_buf_delete, b, { force = true })
+        end
+      end
+
+      local orig_confirm = vim.fn.confirm
+      vim.fn.confirm = function()
+        return 1
+      end
+      vim.api.nvim_feedkeys("q", "mx", false)
+      vim.fn.confirm = orig_confirm
+
+      assert(not vim.api.nvim_buf_is_valid(pbuf), "plan buf should be deleted")
+      assert(#vim.api.nvim_list_wins() == 2, "main window must stay open")
+      assert(vim.api.nvim_win_get_width(agy_win) == 60, "agy must not expand to fullscreen")
+
+      vim.fn.delete(tmp, "rf")
+    end,
+  },
+  {
+    name = "PersistenceSavePre and SessionLoadPost clean ephemeral plan and prompt buffers",
+    fn = function()
+      reset_editor()
+      local tmp = vim.fn.tempname()
+      local brain = tmp .. "/brain"
+      local conv_dir = brain .. "/cccccccc-dddd-eeee-ffff-000000000000"
+      vim.fn.mkdir(conv_dir, "p")
+      local plan_path = conv_dir .. "/session_plan.md"
+      local prompt_path = tmp .. "/antigravity-prompt-xyz.md"
+      vim.fn.writefile({ "# Session Plan" }, plan_path)
+      vim.fn.writefile({ "temp prompt" }, prompt_path)
+
+      agy.setup({ brain_dir = brain, state_file = tmp .. "/width" })
+      agy.open_plan(plan_path)
+      local pbuf = vim.api.nvim_get_current_buf()
+      vim.cmd("badd " .. vim.fn.fnameescape(prompt_path))
+
+      vim.api.nvim_exec_autocmds("User", { pattern = "PersistenceSavePre" })
+      assert(not vim.api.nvim_buf_is_valid(pbuf), "plan buf should be wiped before session save")
+      assert(vim.fn.bufnr(prompt_path) == -1, "prompt buf should be wiped before session save")
+
+      -- Simulate stale session load
+      vim.cmd("badd " .. vim.fn.fnameescape(plan_path))
+      vim.cmd("badd " .. vim.fn.fnameescape(prompt_path))
+      vim.api.nvim_exec_autocmds("SessionLoadPost", {})
+      vim.wait(100, function()
+        return vim.fn.bufnr(plan_path) == -1 and vim.fn.bufnr(prompt_path) == -1
+      end, 20)
+      assert(vim.fn.bufnr(plan_path) == -1, "stale brain file should be cleaned after SessionLoadPost")
+      assert(vim.fn.bufnr(prompt_path) == -1, "stale prompt file should be cleaned after SessionLoadPost")
+
+      vim.fn.delete(tmp, "rf")
+    end,
+  },
+}
