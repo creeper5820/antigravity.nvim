@@ -10,6 +10,7 @@ M.defaults = {
   plan_keymap = "<leader>tp",
   brain_dir = vim.fn.expand("~/.gemini/antigravity-cli/brain"),
   auto_open_plan = true,
+  auto_insert = true,
   buflisted = false,
   plan_max_width = 96,
   padding_left = 2,

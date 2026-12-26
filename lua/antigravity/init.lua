@@ -9,18 +9,22 @@ function M.send_to_agy(text)
   return terminal.send(text)
 end
 
-function M.open_plan(filepath)
+function M.open_plan(filepath, opts)
   return plan.open(filepath, function(payload)
     return M.send_to_agy(payload)
-  end)
+  end, opts)
 end
 
 function M.pick_plan()
-  return plan.pick(terminal.current_conv_id(), M.open_plan)
+  return plan.pick(terminal.current_conv_id(), function(path)
+    return M.open_plan(path, { focus = true })
+  end)
 end
 
 function M.toggle()
-  return terminal.toggle(M.open_plan)
+  return terminal.toggle(function(path)
+    return M.open_plan(path, { focus = false })
+  end)
 end
 
 local function setup_autocmds()
@@ -39,7 +43,27 @@ local function setup_autocmds()
   vim.api.nvim_create_autocmd("WinEnter", {
     group = group,
     nested = true,
-    callback = layout.passthrough_margin_focus,
+    callback = function()
+      layout.passthrough_margin_focus()
+      if layout.margin_state.syncing or not config.values.auto_insert then
+        return
+      end
+      local win = vim.api.nvim_get_current_win()
+      local buf = vim.api.nvim_win_get_buf(win)
+      if vim.b[buf].is_antigravity_terminal and layout.prev_win ~= win then
+        vim.defer_fn(function()
+          if
+            vim.api.nvim_win_is_valid(win)
+            and vim.api.nvim_get_current_win() == win
+            and vim.api.nvim_win_get_buf(win) == buf
+            and vim.b[buf].is_antigravity_terminal
+            and vim.fn.mode() ~= "t"
+          then
+            vim.cmd("startinsert")
+          end
+        end, 20)
+      end
+    end,
   })
 
   vim.api.nvim_create_autocmd({ "BufWinEnter", "BufEnter" }, {
@@ -89,6 +113,9 @@ local function setup_autocmds()
     group = group,
     callback = function(ev)
       local closed = tonumber(ev.match)
+      if closed and vim.api.nvim_win_is_valid(closed) and vim.api.nvim_win_get_config(closed).relative ~= "" then
+        return
+      end
       if closed and closed == layout.margin_state.plan_win then
         vim.schedule(layout.clear_plan_margins)
       end
@@ -161,8 +188,13 @@ local function setup_autocmds()
       for _, win in ipairs(wins) do
         if vim.api.nvim_win_is_valid(win) then
           local buf = vim.api.nvim_win_get_buf(win)
-          if vim.b[buf].is_antigravity_terminal and layout.has_other_normal_win(win) then
-            layout.save_width(vim.api.nvim_win_get_width(win))
+          if vim.b[buf].is_antigravity_terminal then
+            if layout.has_other_normal_win(win) then
+              layout.save_width(vim.api.nvim_win_get_width(win))
+            end
+            vim.schedule(function()
+              terminal.scroll_to_bottom(win, buf)
+            end)
           end
         end
       end

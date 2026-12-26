@@ -26,24 +26,44 @@ function M.current_conv_id()
   return nil
 end
 
+local function set_wo_if_diff(win, opt, val)
+  if vim.wo[win][opt] ~= val then
+    vim.wo[win][opt] = val
+  end
+end
+
 function M.configure_win(win, buf)
   local cfg = config.values
-  vim.wo[win].winfixwidth = true
-  pcall(function()
-    vim.wo[win].winfixbuf = true
-  end)
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].statuscolumn = ""
-  vim.wo[win].sidescrolloff = 0
-  vim.wo[win].scrolloff = 0
+  set_wo_if_diff(win, "winfixwidth", true)
+  pcall(set_wo_if_diff, win, "winfixbuf", true)
+  set_wo_if_diff(win, "number", false)
+  set_wo_if_diff(win, "relativenumber", false)
+  set_wo_if_diff(win, "signcolumn", "no")
+  set_wo_if_diff(win, "statuscolumn", "")
+  set_wo_if_diff(win, "sidescrolloff", 0)
+  set_wo_if_diff(win, "scrolloff", 0)
   local pad = math.min(math.max(math.floor(tonumber(cfg.padding_left) or 0), 0), 9)
-  vim.wo[win].foldcolumn = tostring(pad)
+  set_wo_if_diff(win, "foldcolumn", tostring(pad))
   if pad > 0 then
-    vim.wo[win].winhighlight = "FoldColumn:Normal"
+    set_wo_if_diff(win, "winhighlight", "FoldColumn:Normal")
   end
-  vim.bo[buf].buflisted = cfg.buflisted
+  if vim.bo[buf].buflisted ~= cfg.buflisted then
+    vim.bo[buf].buflisted = cfg.buflisted
+  end
+end
+
+function M.scroll_to_bottom(win, buf)
+  if not (win and vim.api.nvim_win_is_valid(win) and buf and vim.api.nvim_buf_is_valid(buf)) then
+    return
+  end
+  local last = vim.api.nvim_buf_line_count(buf)
+  if last < 1 then
+    return
+  end
+  pcall(vim.api.nvim_win_call, win, function()
+    vim.api.nvim_win_set_cursor(win, { last, 0 })
+    vim.cmd("normal! zb")
+  end)
 end
 
 function M.restore_width()
@@ -56,7 +76,11 @@ function M.restore_width()
   layout.lock_layout(120)
   pcall(function()
     if agy_win ~= -1 and vim.api.nvim_win_is_valid(agy_win) and layout.has_other_normal_win(agy_win) then
-      vim.api.nvim_win_set_width(agy_win, layout.load_width())
+      local target = layout.load_width()
+      if vim.api.nvim_win_get_width(agy_win) ~= target then
+        vim.api.nvim_win_set_width(agy_win, target)
+      end
+      M.scroll_to_bottom(agy_win, buf)
     end
     if layout.margin_state.plan_win and vim.api.nvim_win_is_valid(layout.margin_state.plan_win) then
       layout.sync_plan_margins(layout.margin_state.plan_win)
@@ -147,8 +171,11 @@ function M.toggle(on_plan_detected)
 
   vim.b[new_buf].is_antigravity_terminal = true
   M.configure_win(new_win, new_buf)
-  layout.lock_layout(100)
-  vim.api.nvim_win_set_width(new_win, layout.load_width())
+  local target_w = layout.load_width()
+  if vim.api.nvim_win_get_width(new_win) ~= target_w then
+    layout.lock_layout(100)
+    vim.api.nvim_win_set_width(new_win, target_w)
+  end
   vim.cmd("startinsert")
 end
 

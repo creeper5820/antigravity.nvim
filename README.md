@@ -102,7 +102,8 @@ require("antigravity").setup({
   keymap = "<leader>ao",                                      -- 开关 agy 侧边栏（false 禁用）
   plan_keymap = "<leader>tp",                                 -- 打开计划选择器（false 禁用）
   brain_dir = vim.fn.expand("~/.gemini/antigravity-cli/brain"), -- Antigravity brain 目录
-  auto_open_plan = true,                                      -- 检测到新/更新计划时自动打开
+  auto_open_plan = true,                                      -- 检测到新/更新计划时在主编辑区静默打开（不抢焦点）
+  auto_insert = true,                                         -- 切入 agy 窗口时自动进入 Terminal 输入模式
   buflisted = false,                                          -- 与 Explorer 一致不占代码 tab；设为 true 则显示在 bufferline
   plan_max_width = 96,                                        -- 计划居中阅读宽度（列）；设为 0 或 false 关闭居中
   padding_left = 2,                                           -- agy 侧边栏左侧内边距（列）；设为 0 关闭

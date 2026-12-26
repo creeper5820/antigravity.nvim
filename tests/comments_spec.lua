@@ -5,6 +5,10 @@ local layout = require("antigravity.layout")
 local function reset_editor()
   layout.clear_plan_margins()
   vim.cmd("silent! tabonly! | silent! only!")
+  pcall(function()
+    vim.wo.winfixbuf = false
+    vim.wo.winfixwidth = false
+  end)
   vim.cmd("enew!")
   local cur = vim.api.nvim_get_current_buf()
   for _, b in ipairs(vim.api.nvim_list_bufs()) do

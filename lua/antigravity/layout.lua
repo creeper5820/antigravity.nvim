@@ -76,6 +76,7 @@ function M.find_main_win()
       and (bt == "" or vim.b[buf].is_antigravity_plan)
       and not skip_ft[ft]
       and not vim.w[win].agy_pad_side
+      and not vim.wo[win].winfixbuf
     then
       return win
     end
@@ -187,6 +188,17 @@ function M.sync_plan_margins(plan_win)
   local left_w = math.floor(extra / 2)
   local right_w = extra - left_w
 
+  if
+    left_valid
+    and right_valid
+    and M.margin_state.plan_win == plan_win
+    and vim.api.nvim_win_get_width(M.margin_state.left_win) == left_w
+    and vim.api.nvim_win_get_width(M.margin_state.right_win) == right_w
+    and vim.api.nvim_win_get_width(plan_win) == max_w
+  then
+    return
+  end
+
   M.lock_layout(100)
   M.margin_state.syncing = true
   pcall(function()
@@ -196,11 +208,13 @@ function M.sync_plan_margins(plan_win)
     if vim.w[plan_win].agy_orig_fillchars == nil then
       vim.w[plan_win].agy_orig_fillchars = vim.wo[plan_win].fillchars
     end
-    vim.wo[plan_win].fillchars = "eob: ,vert: "
+    if vim.wo[plan_win].fillchars ~= "eob: ,vert: " then
+      vim.wo[plan_win].fillchars = "eob: ,vert: "
+    end
 
     if not left_valid then
       vim.api.nvim_set_current_win(plan_win)
-      vim.cmd("leftabove vsplit")
+      vim.cmd(string.format("leftabove %dvsplit", left_w))
       local lw = vim.api.nvim_get_current_win()
       vim.api.nvim_win_set_buf(lw, pad_buf)
       configure_margin_win(lw, "left")
@@ -209,7 +223,7 @@ function M.sync_plan_margins(plan_win)
 
     if not right_valid then
       vim.api.nvim_set_current_win(plan_win)
-      vim.cmd("rightbelow vsplit")
+      vim.cmd(string.format("rightbelow %dvsplit", right_w))
       local rw = vim.api.nvim_get_current_win()
       vim.api.nvim_win_set_buf(rw, pad_buf)
       configure_margin_win(rw, "right")
@@ -217,14 +231,22 @@ function M.sync_plan_margins(plan_win)
     end
 
     M.margin_state.plan_win = plan_win
-    vim.api.nvim_win_set_width(M.margin_state.left_win, left_w)
-    vim.api.nvim_win_set_width(M.margin_state.right_win, right_w)
-    vim.api.nvim_win_set_width(plan_win, max_w)
+    if vim.api.nvim_win_get_width(M.margin_state.left_win) ~= left_w then
+      vim.api.nvim_win_set_width(M.margin_state.left_win, left_w)
+    end
+    if vim.api.nvim_win_get_width(M.margin_state.right_win) ~= right_w then
+      vim.api.nvim_win_set_width(M.margin_state.right_win, right_w)
+    end
+    if vim.api.nvim_win_get_width(plan_win) ~= max_w then
+      vim.api.nvim_win_set_width(plan_win, max_w)
+    end
 
-    if vim.api.nvim_win_is_valid(orig_win) and not vim.w[orig_win].agy_pad_side then
-      vim.api.nvim_set_current_win(orig_win)
-    else
-      vim.api.nvim_set_current_win(plan_win)
+    if vim.api.nvim_get_current_win() ~= orig_win then
+      if vim.api.nvim_win_is_valid(orig_win) and not vim.w[orig_win].agy_pad_side then
+        vim.api.nvim_set_current_win(orig_win)
+      else
+        vim.api.nvim_set_current_win(plan_win)
+      end
     end
   end)
   M.margin_state.syncing = false

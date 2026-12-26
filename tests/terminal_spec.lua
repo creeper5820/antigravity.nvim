@@ -5,6 +5,10 @@ local terminal = require("antigravity.terminal")
 local function reset_editor()
   layout.clear_plan_margins()
   vim.cmd("silent! tabonly! | silent! only!")
+  pcall(function()
+    vim.wo.winfixbuf = false
+    vim.wo.winfixwidth = false
+  end)
   vim.cmd("enew!")
   local cur = vim.api.nvim_get_current_buf()
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
@@ -161,7 +165,7 @@ return {
     end,
   },
   {
-    name = "on_stdout captures current session plan and binds conv_id",
+    name = "on_stdout captures current session plan without stealing focus from agy",
     fn = function()
       reset_editor()
       local tmp = vim.fn.tempname()
@@ -172,17 +176,126 @@ return {
       local plan_path = conv_dir .. "/live_plan.md"
       vim.fn.writefile({ "# Live Plan" }, plan_path)
 
+      vim.o.columns = 220
+      vim.o.lines = 40
       agy.setup({
         cmd = { "sh", "-c", "sleep 0.1; echo " .. plan_path .. "; sleep 1" },
         brain_dir = brain,
         state_file = tmp .. "/width",
       })
       agy.toggle()
+      local agy_win = vim.api.nvim_get_current_win()
 
       local ok = vim.wait(2000, function()
-        return terminal.current_conv_id() == conv_id and vim.b[vim.api.nvim_get_current_buf()].is_antigravity_plan
+        if terminal.current_conv_id() ~= conv_id then
+          return false
+        end
+        for _, b in ipairs(vim.api.nvim_list_bufs()) do
+          if vim.api.nvim_buf_is_valid(b) and vim.b[b].is_antigravity_plan then
+            return true
+          end
+        end
+        return false
       end, 50)
       assert(ok, "on_stdout should bind conv_id and auto-open plan")
+      assert(vim.api.nvim_get_current_win() == agy_win, "auto-open plan must NOT steal focus from agy")
+
+      vim.fn.delete(tmp, "rf")
+    end,
+  },
+  {
+    name = "opening/closing plan and floats never calls redundant nvim_win_set_width on agy",
+    fn = function()
+      reset_editor()
+      local tmp = vim.fn.tempname()
+      local brain = tmp .. "/brain"
+      local conv_dir = brain .. "/22222222-3333-4444-5555-666666666666"
+      vim.fn.mkdir(conv_dir, "p")
+      local plan_path = conv_dir .. "/no_resize.md"
+      vim.fn.writefile({ "# No Resize Plan" }, plan_path)
+      local state_file = tmp .. "/width"
+      vim.fn.writefile({ "80" }, state_file)
+
+      vim.o.columns = 220
+      vim.o.lines = 40
+      agy.setup({
+        cmd = { "sh", "-c", "sleep 2" },
+        brain_dir = brain,
+        state_file = state_file,
+        plan_max_width = 96,
+      })
+
+      agy.toggle()
+      local agy_win = vim.api.nvim_get_current_win()
+      assert(vim.api.nvim_win_get_width(agy_win) == 80)
+
+      local orig_set_width = vim.api.nvim_win_set_width
+      local agy_set_width_calls = 0
+      vim.api.nvim_win_set_width = function(w, width)
+        if w == agy_win then
+          agy_set_width_calls = agy_set_width_calls + 1
+        end
+        return orig_set_width(w, width)
+      end
+
+      -- Open & refresh plan, plus open & close a floating window
+      agy.open_plan(plan_path, { focus = false })
+      agy.open_plan(plan_path, { focus = true })
+      local fbuf = vim.api.nvim_create_buf(false, true)
+      local fwin = vim.api.nvim_open_win(fbuf, true, {
+        relative = "editor",
+        row = 5,
+        col = 5,
+        width = 20,
+        height = 5,
+      })
+      vim.api.nvim_win_close(fwin, true)
+      vim.wait(150, function()
+        return false
+      end)
+
+      vim.api.nvim_win_set_width = orig_set_width
+      assert(agy_set_width_calls == 0, "expected 0 redundant set_width calls on agy, got " .. agy_set_width_calls)
+      assert(vim.api.nvim_win_get_width(agy_win) == 80)
+
+      vim.fn.delete(tmp, "rf")
+    end,
+  },
+  {
+    name = "resizing agy window keeps cursor anchored at bottom instead of top",
+    fn = function()
+      reset_editor()
+      local tmp = vim.fn.tempname()
+      vim.fn.mkdir(tmp, "p")
+      local state_file = tmp .. "/width"
+      vim.fn.writefile({ "80" }, state_file)
+
+      vim.o.columns = 200
+      vim.o.lines = 40
+      agy.setup({
+        cmd = { "sh", "-c", "seq 1 200; sleep 2" },
+        state_file = state_file,
+      })
+
+      agy.toggle()
+      local agy_win = vim.api.nvim_get_current_win()
+      local agy_buf = vim.api.nvim_get_current_buf()
+      vim.wait(500, function()
+        return vim.api.nvim_buf_line_count(agy_buf) >= 150
+      end, 20)
+      vim.cmd("stopinsert")
+      -- Simulate cursor jumped to line 1 before resize
+      vim.api.nvim_win_set_cursor(agy_win, { 1, 0 })
+      vim.wait(200, function()
+        return false
+      end)
+      vim.cmd("vertical resize 72")
+      vim.api.nvim_exec_autocmds("WinResized", { data = { windows = { agy_win } } })
+      local last = vim.api.nvim_buf_line_count(agy_buf)
+      local ok = vim.wait(200, function()
+        return vim.api.nvim_win_get_cursor(agy_win)[1] == last
+      end, 20)
+      assert(ok, "expected agy cursor anchored at bottom line " .. last .. ", got " .. vim.api.nvim_win_get_cursor(agy_win)[1])
 
       vim.fn.delete(tmp, "rf")
     end,

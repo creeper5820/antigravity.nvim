@@ -188,7 +188,10 @@ local function bind_plan_keymaps(buf, abs_path, send_fn)
   end, { buffer = buf, desc = "Quit plan review" })
 end
 
-function M.open(filepath, send_fn)
+function M.open(filepath, send_fn, opts)
+  opts = opts or {}
+  local focus = opts.focus ~= false
+
   if not filepath or filepath == "" or vim.fn.filereadable(filepath) ~= 1 then
     vim.notify("Plan file not readable: " .. tostring(filepath), vim.log.levels.WARN)
     return false
@@ -200,6 +203,9 @@ function M.open(filepath, send_fn)
     vim.notify("Failed to read plan: " .. tostring(abs_path), vim.log.levels.WARN)
     return false
   end
+
+  local orig_win = vim.api.nvim_get_current_win()
+  local was_term = vim.fn.mode() == "t"
 
   local target_win = layout.find_main_win()
   if target_win then
@@ -243,6 +249,14 @@ function M.open(filepath, send_fn)
   comments.set(buf, comments.get(buf))
   bind_plan_keymaps(buf, abs_path, send_fn)
   layout.sync_plan_margins(target_win)
+
+  if not focus and vim.api.nvim_win_is_valid(orig_win) then
+    vim.api.nvim_set_current_win(orig_win)
+    if was_term then
+      vim.cmd("startinsert")
+    end
+  end
+
   return true
 end
 
