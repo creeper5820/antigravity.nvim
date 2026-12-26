@@ -6,15 +6,25 @@ local defaults = {
   default_width_ratio = 0.4,
   min_width = 20,
   state_file = vim.fn.stdpath("state") .. "/antigravity_win_width",
-  keymap = "<leader>ta",
+  keymap = "<leader>ao",
   plan_keymap = "<leader>tp",
   brain_dir = vim.fn.expand("~/.gemini/antigravity-cli/brain"),
   auto_open_plan = true,
+  buflisted = false,
+  plan_max_width = 96,
 }
 
 local config = vim.deepcopy(defaults)
 local comment_ns = vim.api.nvim_create_namespace("AntigravityPlanComments")
 local last_opened_mtime = {}
+local prev_win = nil
+local margin_state = {
+  plan_win = nil,
+  left_win = nil,
+  right_win = nil,
+  buf = nil,
+  syncing = false,
+}
 
 local function strip_ansi(str)
   return (str:gsub("\27%[[0-9;?]*[ -/]*[@-~]", ""))
@@ -48,23 +58,225 @@ local function find_buf()
   return nil
 end
 
+local function has_other_normal_win(exclude_win)
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if win ~= exclude_win and vim.api.nvim_win_is_valid(win) then
+      local win_cfg = vim.api.nvim_win_get_config(win)
+      if win_cfg.relative == "" and not vim.w[win].agy_pad_side then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local function configure_agy_win(win, buf)
+  vim.wo[win].winfixwidth = true
+  pcall(function()
+    vim.wo[win].winfixbuf = true
+  end)
+  vim.bo[buf].buflisted = config.buflisted
+end
+
 local function find_main_win()
+  if margin_state.plan_win and vim.api.nvim_win_is_valid(margin_state.plan_win) then
+    return margin_state.plan_win
+  end
   local skip_ft = {
     snacks_picker_list = true,
     snacks_layout_box = true,
     ["neo-tree"] = true,
     NvimTree = true,
+    antigravity_margin = true,
   }
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     local win_cfg = vim.api.nvim_win_get_config(win)
     local buf = vim.api.nvim_win_get_buf(win)
     local bt = vim.bo[buf].buftype
     local ft = vim.bo[buf].filetype
-    if win_cfg.relative == "" and bt == "" and not skip_ft[ft] then
+    if win_cfg.relative == "" and bt == "" and not skip_ft[ft] and not vim.w[win].agy_pad_side then
       return win
     end
   end
   return nil
+end
+
+local function get_margin_buf()
+  if margin_state.buf and vim.api.nvim_buf_is_valid(margin_state.buf) then
+    return margin_state.buf
+  end
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].buftype = "nofile"
+  vim.bo[buf].bufhidden = "hide"
+  vim.bo[buf].buflisted = false
+  vim.bo[buf].swapfile = false
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].filetype = "antigravity_margin"
+  margin_state.buf = buf
+  return buf
+end
+
+local function configure_margin_win(win, side)
+  vim.w[win].agy_pad_side = side
+  vim.wo[win].number = false
+  vim.wo[win].relativenumber = false
+  vim.wo[win].signcolumn = "no"
+  vim.wo[win].foldcolumn = "0"
+  vim.wo[win].statuscolumn = ""
+  vim.wo[win].winbar = ""
+  vim.wo[win].cursorline = false
+  vim.wo[win].list = false
+  vim.wo[win].wrap = false
+  vim.wo[win].winfixwidth = true
+  pcall(function()
+    vim.wo[win].winfixbuf = true
+  end)
+  if side == "left" then
+    vim.wo[win].fillchars = "eob: ,vert: "
+  else
+    vim.wo[win].fillchars = "eob: "
+  end
+end
+
+local function clear_plan_margins()
+  if margin_state.syncing then
+    return
+  end
+  margin_state.syncing = true
+  pcall(function()
+    local pwin = margin_state.plan_win
+    if margin_state.left_win and vim.api.nvim_win_is_valid(margin_state.left_win) then
+      pcall(vim.api.nvim_win_close, margin_state.left_win, true)
+    end
+    if margin_state.right_win and vim.api.nvim_win_is_valid(margin_state.right_win) then
+      pcall(vim.api.nvim_win_close, margin_state.right_win, true)
+    end
+    if pwin and vim.api.nvim_win_is_valid(pwin) and vim.w[pwin].agy_orig_fillchars ~= nil then
+      vim.wo[pwin].fillchars = vim.w[pwin].agy_orig_fillchars
+      vim.w[pwin].agy_orig_fillchars = nil
+    end
+    margin_state.left_win = nil
+    margin_state.right_win = nil
+    margin_state.plan_win = nil
+  end)
+  margin_state.syncing = false
+end
+
+local function sync_plan_margins(plan_win)
+  if margin_state.syncing then
+    return
+  end
+  local max_w = config.plan_max_width
+  if not max_w or max_w <= 0 then
+    clear_plan_margins()
+    return
+  end
+  if not plan_win or not vim.api.nvim_win_is_valid(plan_win) then
+    clear_plan_margins()
+    return
+  end
+  local pbuf = vim.api.nvim_win_get_buf(plan_win)
+  if not vim.b[pbuf].is_antigravity_plan then
+    clear_plan_margins()
+    return
+  end
+
+  -- If another window previously owned margins, clear them first
+  if margin_state.plan_win and margin_state.plan_win ~= plan_win then
+    clear_plan_margins()
+  end
+
+  local left_valid = margin_state.left_win and vim.api.nvim_win_is_valid(margin_state.left_win)
+  local right_valid = margin_state.right_win and vim.api.nvim_win_is_valid(margin_state.right_win)
+  local total_w = vim.api.nvim_win_get_width(plan_win)
+  if left_valid then
+    total_w = total_w + vim.api.nvim_win_get_width(margin_state.left_win) + 1
+  end
+  if right_valid then
+    total_w = total_w + vim.api.nvim_win_get_width(margin_state.right_win) + 1
+  end
+
+  if total_w <= max_w + 6 then
+    clear_plan_margins()
+    return
+  end
+
+  local extra = total_w - max_w - 2
+  local left_w = math.floor(extra / 2)
+  local right_w = extra - left_w
+
+  margin_state.syncing = true
+  pcall(function()
+    local orig_win = vim.api.nvim_get_current_win()
+    local pad_buf = get_margin_buf()
+
+    if vim.w[plan_win].agy_orig_fillchars == nil then
+      vim.w[plan_win].agy_orig_fillchars = vim.wo[plan_win].fillchars
+    end
+    vim.wo[plan_win].fillchars = "eob: ,vert: "
+
+    if not left_valid then
+      vim.api.nvim_set_current_win(plan_win)
+      vim.cmd("leftabove vsplit")
+      local lw = vim.api.nvim_get_current_win()
+      vim.api.nvim_win_set_buf(lw, pad_buf)
+      configure_margin_win(lw, "left")
+      margin_state.left_win = lw
+    end
+
+    if not right_valid then
+      vim.api.nvim_set_current_win(plan_win)
+      vim.cmd("rightbelow vsplit")
+      local rw = vim.api.nvim_get_current_win()
+      vim.api.nvim_win_set_buf(rw, pad_buf)
+      configure_margin_win(rw, "right")
+      margin_state.right_win = rw
+    end
+
+    margin_state.plan_win = plan_win
+    vim.api.nvim_win_set_width(margin_state.left_win, left_w)
+    vim.api.nvim_win_set_width(margin_state.right_win, right_w)
+    vim.api.nvim_win_set_width(plan_win, max_w)
+
+    if vim.api.nvim_win_is_valid(orig_win) and not vim.w[orig_win].agy_pad_side then
+      vim.api.nvim_set_current_win(orig_win)
+    else
+      vim.api.nvim_set_current_win(plan_win)
+    end
+  end)
+  margin_state.syncing = false
+end
+
+local function delete_buf_keep_layout(buf)
+  clear_plan_margins()
+  if not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+
+  local info = vim.fn.getbufinfo({ buflisted = 1 })
+  info = vim.tbl_filter(function(b)
+    return b.bufnr ~= buf and not vim.b[b.bufnr].is_antigravity_terminal
+  end, info)
+  table.sort(info, function(a, b)
+    return a.lastused > b.lastused
+  end)
+
+  local fallback_buf = info[1] and info[1].bufnr or vim.api.nvim_create_buf(true, false)
+
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    local next_buf = fallback_buf
+    vim.api.nvim_win_call(win, function()
+      local alt = vim.fn.bufnr("#")
+      if alt > 0 and alt ~= buf and vim.api.nvim_buf_is_valid(alt) and vim.bo[alt].buflisted and not vim.b[alt].is_antigravity_terminal then
+        next_buf = alt
+      end
+    end)
+    vim.api.nvim_win_set_buf(win, next_buf)
+  end
+
+  if vim.api.nvim_buf_is_valid(buf) then
+    pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  end
 end
 
 local function render_comments(buf, comments)
@@ -123,10 +335,16 @@ function M.open_plan(filepath)
   end
 
   local buf = vim.api.nvim_get_current_buf()
+  vim.b[buf].is_antigravity_plan = true
   vim.bo[buf].buflisted = true
   vim.bo[buf].filetype = "markdown"
   vim.bo[buf].readonly = true
   vim.bo[buf].modifiable = false
+
+  vim.wo[target_win].wrap = true
+  vim.wo[target_win].linebreak = true
+  vim.wo[target_win].breakindent = true
+  pcall(vim.diagnostic.enable, false, { bufnr = buf })
 
   local ok_rm, rm = pcall(require, "render-markdown")
   if ok_rm then
@@ -192,7 +410,7 @@ function M.open_plan(filepath)
     end
     M.send_to_agy(payload)
     vim.b[buf].agy_plan_comments = nil
-    vim.cmd("bdelete!")
+    delete_buf_keep_layout(buf)
   end, { buffer = buf, desc = "Submit plan review to agy" })
 
   vim.keymap.set("n", "q", function()
@@ -201,9 +419,10 @@ function M.open_plan(filepath)
       return
     end
     vim.b[buf].agy_plan_comments = nil
-    vim.cmd("bdelete!")
+    delete_buf_keep_layout(buf)
   end, { buffer = buf, desc = "Quit plan review" })
 
+  sync_plan_margins(target_win)
   return true
 end
 
@@ -261,13 +480,16 @@ function M.toggle()
   if buf then
     local win = vim.fn.bufwinid(buf)
     if win ~= -1 then
-      save_width(vim.api.nvim_win_get_width(win))
+      if has_other_normal_win(win) then
+        save_width(vim.api.nvim_win_get_width(win))
+      end
       vim.api.nvim_win_close(win, false)
       return
     end
     vim.cmd(config.position .. " vsplit")
     local new_win = vim.api.nvim_get_current_win()
     vim.api.nvim_win_set_buf(new_win, buf)
+    configure_agy_win(new_win, buf)
     vim.api.nvim_win_set_width(new_win, load_width())
     vim.cmd("startinsert")
     return
@@ -275,7 +497,7 @@ function M.toggle()
 
   vim.cmd(config.position .. " vsplit")
   local new_win = vim.api.nvim_get_current_win()
-  local new_buf = vim.api.nvim_create_buf(true, false)
+  local new_buf = vim.api.nvim_create_buf(config.buflisted, false)
   vim.api.nvim_win_set_buf(new_win, new_buf)
 
   local term_start_time = os.time()
@@ -313,7 +535,7 @@ function M.toggle()
   })
 
   vim.b[new_buf].is_antigravity_terminal = true
-  vim.bo[new_buf].buflisted = true
+  configure_agy_win(new_win, new_buf)
   vim.api.nvim_win_set_width(new_win, load_width())
   vim.cmd("startinsert")
 end
@@ -321,18 +543,101 @@ end
 function M.setup(opts)
   config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
 
-  local group = vim.api.nvim_create_augroup("AntigravityWindowWidth", { clear = true })
+  local group = vim.api.nvim_create_augroup("AntigravityWindow", { clear = true })
+
+  vim.api.nvim_create_autocmd("WinLeave", {
+    group = group,
+    callback = function()
+      local w = vim.api.nvim_get_current_win()
+      if not vim.w[w].agy_pad_side then
+        prev_win = w
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("WinEnter", {
+    group = group,
+    callback = function()
+      if margin_state.syncing then
+        return
+      end
+      local win = vim.api.nvim_get_current_win()
+      local side = vim.w[win].agy_pad_side
+      if not side then
+        return
+      end
+      local pwin = margin_state.plan_win
+      if side == "left" then
+        if prev_win == pwin then
+          vim.cmd("wincmd h")
+          if vim.api.nvim_get_current_win() == win and pwin and vim.api.nvim_win_is_valid(pwin) then
+            vim.api.nvim_set_current_win(pwin)
+          end
+        elseif pwin and vim.api.nvim_win_is_valid(pwin) then
+          vim.api.nvim_set_current_win(pwin)
+        end
+      elseif side == "right" then
+        if prev_win == pwin then
+          vim.cmd("wincmd l")
+          if vim.api.nvim_get_current_win() == win and pwin and vim.api.nvim_win_is_valid(pwin) then
+            vim.api.nvim_set_current_win(pwin)
+          end
+        elseif pwin and vim.api.nvim_win_is_valid(pwin) then
+          vim.api.nvim_set_current_win(pwin)
+        end
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd({ "BufWinEnter", "BufEnter" }, {
+    group = group,
+    callback = function(ev)
+      if margin_state.syncing then
+        return
+      end
+      local win = vim.api.nvim_get_current_win()
+      if vim.w[win].agy_pad_side then
+        return
+      end
+      if vim.b[ev.buf].is_antigravity_plan then
+        vim.schedule(function()
+          sync_plan_margins(win)
+        end)
+      elseif win == margin_state.plan_win then
+        clear_plan_margins()
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = group,
+    callback = function(ev)
+      local closed = tonumber(ev.match)
+      if closed and closed == margin_state.plan_win then
+        vim.schedule(clear_plan_margins)
+      end
+    end,
+  })
+
   vim.api.nvim_create_autocmd("WinResized", {
     group = group,
     callback = function()
+      if margin_state.syncing then
+        return
+      end
       local wins = vim.v.event and vim.v.event.windows or { vim.api.nvim_get_current_win() }
       for _, win in ipairs(wins) do
         if vim.api.nvim_win_is_valid(win) then
           local buf = vim.api.nvim_win_get_buf(win)
-          if vim.b[buf].is_antigravity_terminal then
+          if vim.b[buf].is_antigravity_terminal and has_other_normal_win(win) then
             save_width(vim.api.nvim_win_get_width(win))
           end
         end
+      end
+      if margin_state.plan_win and vim.api.nvim_win_is_valid(margin_state.plan_win) then
+        vim.schedule(function()
+          sync_plan_margins(margin_state.plan_win)
+        end)
       end
     end,
   })
