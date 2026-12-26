@@ -1,48 +1,120 @@
-# antigravity.nvim
+<div align="center">
 
-Open and toggle `agy` in a persistent right-hand sidebar split in Neovim, with Explorer-like fixed window behavior, automatic width persistence across restarts/reboots, and an interactive centered Markdown plan viewer & review mode.
+# 🌌 antigravity.nvim
 
-## Installation (`lazy.nvim`)
+**让 Antigravity CLI (`agy`) 无缝融入你的 Neovim / LazyVim 工作流**
+
+[![Neovim](https://img.shields.io/badge/Neovim-0.10%2B-57A143?style=for-the-badge&logo=neovim&logoColor=white)](https://neovim.io)
+[![Lua](https://img.shields.io/badge/Lua-2C2D72?style=for-the-badge&logo=lua&logoColor=white)](https://www.lua.org)
+[![LazyVim](https://img.shields.io/badge/LazyVim-Ready-89B4FA?style=for-the-badge&logo=neovim&logoColor=1E1E2E)](https://www.lazyvim.org)
+[![Zero Config](https://img.shields.io/badge/Zero_Global_Config-100%25_Self--Contained-A6E3A1?style=for-the-badge)](#)
+
+右侧固定侧边栏 · 宽度永久记忆 · 自动居中渲染计划 · 交互式行内评审回传
+
+</div>
+
+---
+
+## ✨ 核心特性
+
+| 特性 | 说明 |
+| :--- | :--- |
+| 🪟 **Explorer 风格侧边栏** | 原生 `winfixwidth` + `winfixbuf` + `buflisted = false`，关闭全部代码 buffer 也不会把 `agy` 撑满全屏，内置左侧呼吸感留白 |
+| 💾 **宽度跨重启 / 跨关机记忆** | 监听 `WinResized` 自动将宽度写入 `stdpath("state")`，用 `<C-Left>` / `<C-Right>` 调完即生效，重启系统依旧如初 |
+| ⚡ **零轮询 · 多实例精准隔离** | 通过 `jobstart` 的 `on_stdout` 直接监听当前 `agy` 子进程输出；多开 Neovim 并行跑多个 `agy` 或恢复历史会话，**绝不串台、绝不误弹旧计划** |
+| 📖 **居中沉浸式计划阅读视图** | 可选集成 `render-markdown.nvim`，自动限制居中阅读宽度（默认 `96` 列）、关闭 `MD013` 诊断干扰、禁用光标处反隐藏，纯阅读体验拉满 |
+| 󰆉 **交互式行内评审回传** | 在只读计划里直接按 `c` 写行内虚拟评论、按 `s` 二次确认直传回 `agy` 且保留计划窗继续追更、按 `q` 二次确认干净退出 |
+
+---
+
+## 🧭 工作流一览
+
+```mermaid
+flowchart LR
+    A["<leader>ao 打开 agy 侧边栏"] --> B["agy 生成/更新 /plan"]
+    B -->|"on_stdout 单实例捕获"| C["主编辑区自动居中渲染 Markdown"]
+    C -->|"c 添加行内虚拟评论"| C
+    C -->|"s 二次确认提交"| D["chansend 直传回当前 agy"]
+    D -->|"保留计划窗口"| B
+    C -->|"q 二次确认退出"| E["保留布局并关闭计划"]
+```
+
+---
+
+## 📦 安装（`lazy.nvim`）
 
 ```lua
-{
-  "creeper5820/antigravity.nvim",
-  dependencies = {
-    { "MeanderingProgrammer/render-markdown.nvim", optional = true },
+return {
+  {
+    "creeper5820/antigravity.nvim",
+    dependencies = {
+      -- 可选：用于在只读计划视图中获得精美渲染效果
+      { "MeanderingProgrammer/render-markdown.nvim", optional = true },
+    },
+    opts = {},
   },
-  opts = {},
 }
 ```
 
-## Configuration
+> [!TIP]
+> 插件 **100% 自包含**：无需修改全局 `GEMINI.md`，无需安装任何外部脚本，无需额外 CLI 依赖（仅需本机已安装 `agy`）。
 
-Default options:
+---
+
+## ⌨️ 快捷键与命令
+
+### 全局操作
+
+| 快捷键 / 命令 | 功能 |
+| :--- | :--- |
+| `<leader>ao` / `:agy toggle` | 打开或隐藏右侧 `agy` 侧边栏（隐藏后会话在后台保活） |
+| `<leader>tp` / `:agy open-plan` | 打开历史计划选择器（当前会话计划置顶并标注 `[current]`） |
+| `:agy open-plan <path>` | 以只读居中评审视图打开指定 Markdown 计划 |
+| `<C-Left>` / `<C-Right>` | 调整 `agy` 侧边栏宽度并自动持久化保存 |
+
+### 计划评审模式（Buffer 局部）
+
+| 按键 | 模式 | 功能 |
+| :---: | :---: | :--- |
+| `c` | `n` / `x` | 针对当前行或可视选中范围添加评审评论（以 Nerd Font 虚拟行内联展示） |
+| `s` | `n` | 二次确认后将所有评论（无评论则发送批准）提交给 `agy`，清空已提交评论并**保留计划窗口** |
+| `q` | `n` | 二次确认后仅退出并关闭计划 buffer（不发送任何内容，不破坏窗口布局） |
+
+---
+
+## ⚙️ 完整配置项
+
+以下为全部默认配置，按需覆写即可：
 
 ```lua
 require("antigravity").setup({
-  cmd = "agy",
-  position = "botright",
-  default_width_ratio = 0.4,
-  min_width = 20,
-  state_file = vim.fn.stdpath("state") .. "/antigravity_win_width",
-  keymap = "<leader>ao", -- set to false to disable
-  plan_keymap = "<leader>tp", -- set to false to disable
-  brain_dir = vim.fn.expand("~/.gemini/antigravity-cli/brain"),
-  auto_open_plan = true,
-  buflisted = false, -- sidebar behavior like Explorer; set true to show in bufferline
-  plan_max_width = 96, -- centered reading width for plan view; set 0/false to disable
-  padding_left = 2, -- left inner padding (columns) for the agy terminal split
-  comment_icon = "󰆉", -- Nerd Font icon for inline review comments
+  cmd = "agy",                                                -- 启动命令（支持 string 或 string[]）
+  position = "botright",                                      -- 分屏位置
+  default_width_ratio = 0.4,                                  -- 首次打开默认宽度占比
+  min_width = 20,                                             -- 最小宽度（列）
+  state_file = vim.fn.stdpath("state") .. "/antigravity_win_width", -- 宽度持久化文件
+  keymap = "<leader>ao",                                      -- 开关 agy 侧边栏（false 禁用）
+  plan_keymap = "<leader>tp",                                 -- 打开计划选择器（false 禁用）
+  brain_dir = vim.fn.expand("~/.gemini/antigravity-cli/brain"), -- Antigravity brain 目录
+  auto_open_plan = true,                                      -- 检测到新/更新计划时自动打开
+  buflisted = false,                                          -- 与 Explorer 一致不占代码 tab；设为 true 则显示在 bufferline
+  plan_max_width = 96,                                        -- 计划居中阅读宽度（列）；设为 0 或 false 关闭居中
+  padding_left = 2,                                           -- agy 侧边栏左侧内边距（列）；设为 0 关闭
+  comment_icon = "󰆉",                                        -- 行内评论 Nerd Font 图标
 })
 ```
 
-## Usage
+---
 
-- `<leader>ao` / `:agy toggle`: Toggle the `agy` sidebar split (`winfixwidth` + `winfixbuf`, matching Explorer behavior). Closing the split keeps `agy` running in the background.
-- Resize the split (e.g. `<C-Left>` / `<C-Right>`): Width is automatically saved to `state_file` and restored across Neovim restarts and reboots.
-- `<leader>tp` / `:agy open-plan [path]`: Pick and open an Antigravity plan in a centered read-only rendered Markdown view (`render-markdown.nvim` if installed, diagnostics disabled).
-- **Auto-open plans (multi-instance isolated)**: Each `agy` terminal monitors only its own PTY `stdout` for newly written/updated `brain/<conv-id>/*.md` paths (`mtime >= term_start_time`), so multiple parallel `agy` sessions and resumed sessions never interfere with each other.
-- **Plan review keymaps** (inside the plan buffer):
-  - `c` (`n` / `x`): Add an inline review comment on the current line or visual selection.
-  - `s` (`n`): Confirm and submit all comments (or approval if none) directly to `agy`, clearing submitted comments while keeping the plan buffer open.
-  - `q` (`n`): Confirm and quit the plan buffer without submitting.
+## 💡 设计细节
+
+- **多 `agy` 并行零串台**：每个 Neovim 实例只消费自己 `jobstart` 启动的 `agy` 子进程 PTY `stdout`，捕获到 `brain/<conv-id>/<file>.md` 时才绑定当前会话并触发打开。
+- **恢复旧会话不乱弹**：启动终端时记录 `term_start_time`，恢复历史会话回放旧消息时仅绑定 `conv-id` 供选择器标记 `[current]`，只对 `mtime >= term_start_time` 的新/更新计划自动弹窗。
+- **无感跨过居中留白**：宽屏下计划左右两侧的透明留白窗自带 `WinEnter` 焦点透传，`<C-h>` / `<C-l>` 直接在 Explorer ↔ 计划正文 ↔ `agy` 之间丝滑跳转；切到其他代码 tab 时自动销毁留白恢复全宽。
+- **不影响普通 Markdown 编辑**：对 `render-markdown.nvim` 的 `anti_conceal = false` 和 `vim.diagnostic` 禁用仅作用于只读计划 buffer，平时编辑 Markdown 体验原封不动。
+
+---
+
+<div align="center">
+Made with ❤️ for Neovim & Antigravity CLI
+</div>
