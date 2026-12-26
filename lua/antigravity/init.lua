@@ -87,12 +87,11 @@ local function configure_agy_win(win, buf)
   vim.wo[win].number = false
   vim.wo[win].relativenumber = false
   vim.wo[win].signcolumn = "no"
-  vim.wo[win].foldcolumn = "0"
-  local pad = tonumber(config.padding_left) or 0
+  vim.wo[win].statuscolumn = ""
+  local pad = math.min(math.max(math.floor(tonumber(config.padding_left) or 0), 0), 9)
+  vim.wo[win].foldcolumn = tostring(pad)
   if pad > 0 then
-    vim.wo[win].statuscolumn = "%#Normal#" .. string.rep(" ", pad)
-  else
-    vim.wo[win].statuscolumn = ""
+    vim.wo[win].winhighlight = "FoldColumn:Normal"
   end
   vim.bo[buf].buflisted = config.buflisted
 end
@@ -300,6 +299,122 @@ local function delete_buf_keep_layout(buf)
   end
 end
 
+local function format_range_label(start_line, end_line)
+  if start_line == end_line then
+    return string.format("L%d", start_line)
+  end
+  return string.format("L%d-L%d", start_line, end_line)
+end
+
+local function format_comment_summary(item)
+  local label = format_range_label(item.start_line, item.end_line)
+  local first_line = vim.split(item.text, "\n", { plain = true })[1] or ""
+  if #first_line > 50 then
+    first_line = first_line:sub(1, 50) .. "…"
+  end
+  return string.format("[%s] %s", label, first_line)
+end
+
+local function open_comment_float(opts)
+  local parent_win = vim.api.nvim_get_current_win()
+  local parent_w = vim.api.nvim_win_get_width(parent_win)
+  local width = math.max(36, math.min(72, parent_w - 4))
+  local height = 6
+
+  local space_below = vim.o.lines - vim.o.cmdheight - vim.fn.screenrow()
+  local anchor, row
+  if space_below >= height + 3 then
+    anchor, row = "NW", 1
+  else
+    anchor, row = "SW", 0
+  end
+
+  local cur_col = vim.fn.wincol() - 1
+  local overflow = cur_col + width + 2 - parent_w
+  local col = overflow > 0 and -math.min(cur_col, overflow) or 0
+
+  local cbuf = vim.api.nvim_create_buf(false, true)
+  vim.bo[cbuf].buftype = "acwrite"
+  vim.bo[cbuf].bufhidden = "wipe"
+  vim.bo[cbuf].swapfile = false
+  vim.bo[cbuf].filetype = "markdown"
+  pcall(vim.api.nvim_buf_set_name, cbuf, string.format("antigravity-comment://%s-%d", opts.label, cbuf))
+
+  local initial = opts.initial_text or ""
+  if initial ~= "" then
+    vim.api.nvim_buf_set_lines(cbuf, 0, -1, false, vim.split(initial, "\n", { plain = true }))
+  end
+  vim.bo[cbuf].modified = false
+
+  local cwin = vim.api.nvim_open_win(cbuf, true, {
+    relative = "cursor",
+    anchor = anchor,
+    row = row,
+    col = col,
+    width = width,
+    height = height,
+    style = "minimal",
+    border = "rounded",
+    title = string.format(" %s Comment (%s) ", config.comment_icon, opts.label),
+    title_pos = "left",
+    footer = " <C-s>/:w 保存 · q/Esc 取消 ",
+    footer_pos = "right",
+    zindex = 60,
+  })
+
+  vim.wo[cwin].wrap = true
+  vim.wo[cwin].linebreak = true
+  vim.wo[cwin].breakindent = true
+  vim.wo[cwin].cursorline = false
+
+  local closed = false
+  local function close_float()
+    if closed then
+      return
+    end
+    closed = true
+    vim.cmd("stopinsert")
+    if vim.api.nvim_win_is_valid(cwin) then
+      pcall(vim.api.nvim_win_close, cwin, true)
+    end
+    if vim.api.nvim_win_is_valid(parent_win) then
+      pcall(vim.api.nvim_set_current_win, parent_win)
+    end
+  end
+
+  local function save_and_close()
+    if closed or not vim.api.nvim_buf_is_valid(cbuf) then
+      return
+    end
+    local lines = vim.api.nvim_buf_get_lines(cbuf, 0, -1, false)
+    vim.bo[cbuf].modified = false
+    local text = vim.trim(table.concat(lines, "\n"))
+    close_float()
+    if opts.on_save then
+      opts.on_save(text)
+    end
+  end
+
+  vim.keymap.set({ "n", "i" }, "<C-s>", save_and_close, { buffer = cbuf, desc = "Save comment" })
+  vim.keymap.set("n", "q", close_float, { buffer = cbuf, desc = "Cancel comment" })
+  vim.keymap.set("n", "<Esc>", close_float, { buffer = cbuf, desc = "Cancel comment" })
+
+  vim.api.nvim_create_autocmd("BufWriteCmd", {
+    buffer = cbuf,
+    callback = save_and_close,
+  })
+
+  if initial == "" then
+    vim.cmd("startinsert")
+  else
+    local last_line = vim.api.nvim_buf_line_count(cbuf)
+    local last_text = vim.api.nvim_buf_get_lines(cbuf, last_line - 1, last_line, false)[1] or ""
+    pcall(vim.api.nvim_win_set_cursor, cwin, { last_line, #last_text })
+  end
+
+  return cwin, cbuf
+end
+
 local function render_comments(buf, comments)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
@@ -308,12 +423,17 @@ local function render_comments(buf, comments)
   local line_count = vim.api.nvim_buf_line_count(buf)
   for _, item in ipairs(comments) do
     local line = math.min(math.max(item.end_line, 1), line_count) - 1
-    local range_label = item.start_line == item.end_line and string.format("L%d", item.start_line)
-      or string.format("L%d-L%d", item.start_line, item.end_line)
+    local range_label = format_range_label(item.start_line, item.end_line)
+    local prefix = string.format("  %s [%s] ", config.comment_icon, range_label)
+    local indent = string.rep(" ", vim.fn.strdisplaywidth(prefix))
+    local text_lines = vim.split(item.text, "\n", { plain = true })
+    local virt_lines = {}
+    for i, tline in ipairs(text_lines) do
+      local display = (i == 1 and prefix or indent) .. tline
+      table.insert(virt_lines, { { display, "DiagnosticInfo" } })
+    end
     vim.api.nvim_buf_set_extmark(buf, comment_ns, line, 0, {
-      virt_lines = {
-        { { string.format("  %s [%s] %s", config.comment_icon, range_label, item.text), "DiagnosticInfo" } },
-      },
+      virt_lines = virt_lines,
     })
   end
 end
@@ -394,34 +514,131 @@ function M.open_plan(filepath)
     end
   end
 
-  local comments = vim.b[buf].agy_plan_comments or {}
-  vim.b[buf].agy_plan_comments = comments
-  render_comments(buf, comments)
+  local function get_comments()
+    local list = vim.b[buf].agy_plan_comments
+    if type(list) ~= "table" then
+      list = {}
+      vim.b[buf].agy_plan_comments = list
+    end
+    return list
+  end
+
+  local function set_comments(list)
+    vim.b[buf].agy_plan_comments = list
+    render_comments(buf, list)
+  end
+
+  set_comments(get_comments())
+
+  local function comments_on_line(line)
+    local matches = {}
+    for idx, item in ipairs(get_comments()) do
+      if item.start_line <= line and line <= item.end_line then
+        table.insert(matches, { idx = idx, item = item })
+      end
+    end
+    return matches
+  end
 
   local function add_comment(start_line, end_line)
     if start_line > end_line then
       start_line, end_line = end_line, start_line
     end
-    local label = start_line == end_line and string.format("L%d", start_line)
-      or string.format("L%d-L%d", start_line, end_line)
-    vim.ui.input({ prompt = string.format("Comment (%s): ", label) }, function(input)
-      if not input or vim.trim(input) == "" then
-        return
-      end
-      table.insert(comments, {
-        start_line = start_line,
-        end_line = end_line,
-        text = vim.trim(input),
-      })
-      vim.b[buf].agy_plan_comments = comments
-      render_comments(buf, comments)
-    end)
+    local label = format_range_label(start_line, end_line)
+    open_comment_float({
+      label = label,
+      initial_text = "",
+      on_save = function(text)
+        if text == "" then
+          return
+        end
+        local list = get_comments()
+        table.insert(list, {
+          start_line = start_line,
+          end_line = end_line,
+          text = text,
+        })
+        set_comments(list)
+      end,
+    })
+  end
+
+  local function edit_comment_at(idx)
+    local list = get_comments()
+    local item = list[idx]
+    if not item then
+      return
+    end
+    open_comment_float({
+      label = format_range_label(item.start_line, item.end_line),
+      initial_text = item.text,
+      on_save = function(text)
+        local cur = get_comments()
+        if not cur[idx] then
+          return
+        end
+        if text == "" then
+          table.remove(cur, idx)
+        else
+          cur[idx].text = text
+        end
+        set_comments(cur)
+      end,
+    })
+  end
+
+  local function delete_comment_at(idx)
+    local list = get_comments()
+    if list[idx] then
+      table.remove(list, idx)
+      set_comments(list)
+    end
   end
 
   vim.keymap.set("n", "c", function()
     local line = vim.api.nvim_win_get_cursor(0)[1]
-    add_comment(line, line)
-  end, { buffer = buf, desc = "Add review comment on current line" })
+    local matches = comments_on_line(line)
+    if #matches == 0 then
+      add_comment(line, line)
+      return
+    end
+    local actions = {}
+    for _, m in ipairs(matches) do
+      table.insert(actions, {
+        kind = "edit",
+        idx = m.idx,
+        label = "编辑 " .. format_comment_summary(m.item),
+      })
+    end
+    table.insert(actions, {
+      kind = "new",
+      label = string.format("+ 在 L%d 新增一条评论", line),
+    })
+    for _, m in ipairs(matches) do
+      table.insert(actions, {
+        kind = "delete",
+        idx = m.idx,
+        label = "删除 " .. format_comment_summary(m.item),
+      })
+    end
+    vim.ui.select(actions, {
+      prompt = string.format("L%d 评论操作", line),
+      format_item = function(a)
+        return a.label
+      end,
+    }, function(choice)
+      if not choice then
+        return
+      end
+      if choice.kind == "edit" then
+        edit_comment_at(choice.idx)
+      elseif choice.kind == "new" then
+        add_comment(line, line)
+      elseif choice.kind == "delete" then
+        delete_comment_at(choice.idx)
+      end
+    end)
+  end, { buffer = buf, desc = "Add or edit review comment on current line" })
 
   vim.keymap.set("x", "c", function()
     local start_line = vim.fn.line("v")
@@ -430,27 +647,138 @@ function M.open_plan(filepath)
     add_comment(start_line, end_line)
   end, { buffer = buf, desc = "Add review comment on selected lines" })
 
+  vim.keymap.set("n", "<CR>", function()
+    local line = vim.api.nvim_win_get_cursor(0)[1]
+    local matches = comments_on_line(line)
+    if #matches == 0 then
+      vim.notify("当前行暂无评论（按 c 添加）", vim.log.levels.INFO)
+    elseif #matches == 1 then
+      edit_comment_at(matches[1].idx)
+    else
+      vim.ui.select(matches, {
+        prompt = "选择要编辑的评论",
+        format_item = function(m)
+          return format_comment_summary(m.item)
+        end,
+      }, function(choice)
+        if choice then
+          edit_comment_at(choice.idx)
+        end
+      end)
+    end
+  end, { buffer = buf, desc = "Edit review comment on current line" })
+
+  vim.keymap.set("n", "d", function()
+    local line = vim.api.nvim_win_get_cursor(0)[1]
+    local matches = comments_on_line(line)
+    if #matches == 0 then
+      vim.notify("当前行暂无评论", vim.log.levels.INFO)
+    elseif #matches == 1 then
+      delete_comment_at(matches[1].idx)
+    else
+      vim.ui.select(matches, {
+        prompt = "选择要删除的评论",
+        format_item = function(m)
+          return format_comment_summary(m.item)
+        end,
+      }, function(choice)
+        if choice then
+          delete_comment_at(choice.idx)
+        end
+      end)
+    end
+  end, { buffer = buf, desc = "Delete review comment on current line" })
+
+  vim.keymap.set("n", "C", function()
+    local list = get_comments()
+    if #list == 0 then
+      vim.notify("当前计划暂无评论", vim.log.levels.INFO)
+      return
+    end
+    local items = {}
+    for idx, item in ipairs(list) do
+      table.insert(items, { idx = idx, item = item })
+    end
+    vim.ui.select(items, {
+      prompt = "所有计划评论（选择以编辑）",
+      format_item = function(entry)
+        return format_comment_summary(entry.item)
+      end,
+    }, function(choice)
+      if choice then
+        pcall(vim.api.nvim_win_set_cursor, 0, { choice.item.start_line, 0 })
+        edit_comment_at(choice.idx)
+      end
+    end)
+  end, { buffer = buf, desc = "List and edit all plan comments" })
+
+  local function jump_comment(forward)
+    local list = get_comments()
+    if #list == 0 then
+      vim.notify("当前计划暂无评论", vim.log.levels.INFO)
+      return
+    end
+    local seen, lines = {}, {}
+    for _, item in ipairs(list) do
+      if not seen[item.start_line] then
+        seen[item.start_line] = true
+        table.insert(lines, item.start_line)
+      end
+    end
+    table.sort(lines)
+    local cur = vim.api.nvim_win_get_cursor(0)[1]
+    local target
+    if forward then
+      for _, l in ipairs(lines) do
+        if l > cur then
+          target = l
+          break
+        end
+      end
+      target = target or lines[1]
+    else
+      for i = #lines, 1, -1 do
+        if lines[i] < cur then
+          target = lines[i]
+          break
+        end
+      end
+      target = target or lines[#lines]
+    end
+    pcall(vim.api.nvim_win_set_cursor, 0, { target, 0 })
+  end
+
+  vim.keymap.set("n", "]c", function()
+    jump_comment(true)
+  end, { buffer = buf, desc = "Jump to next comment" })
+
+  vim.keymap.set("n", "[c", function()
+    jump_comment(false)
+  end, { buffer = buf, desc = "Jump to previous comment" })
+
   vim.keymap.set("n", "s", function()
     local choice = vim.fn.confirm("Submit review to agy?", "&Yes\n&No", 2)
     if choice ~= 1 then
       return
     end
+    local list = get_comments()
     local payload
-    if #comments == 0 then
+    if #list == 0 then
       payload = "Plan approved, proceed."
     else
       local lines = { "Review comments on " .. abs_path .. ":" }
-      for _, item in ipairs(comments) do
-        local label = item.start_line == item.end_line and string.format("L%d", item.start_line)
-          or string.format("L%d-L%d", item.start_line, item.end_line)
-        table.insert(lines, string.format("- %s: %s", label, item.text))
+      for _, item in ipairs(list) do
+        local label = format_range_label(item.start_line, item.end_line)
+        local tlines = vim.split(item.text, "\n", { plain = true })
+        table.insert(lines, string.format("- %s: %s", label, tlines[1]))
+        for i = 2, #tlines do
+          table.insert(lines, "  " .. tlines[i])
+        end
       end
       payload = table.concat(lines, "\n")
     end
     M.send_to_agy(payload)
-    comments = {}
-    vim.b[buf].agy_plan_comments = comments
-    render_comments(buf, comments)
+    set_comments({})
     vim.notify("Submitted review to agy")
   end, { buffer = buf, desc = "Submit plan review to agy" })
 
@@ -541,6 +869,9 @@ function M.toggle()
   local new_win = vim.api.nvim_get_current_win()
   local new_buf = vim.api.nvim_create_buf(config.buflisted, false)
   vim.api.nvim_win_set_buf(new_win, new_buf)
+  lock_layout(100)
+  vim.api.nvim_win_set_width(new_win, load_width())
+  configure_agy_win(new_win, new_buf)
 
   local term_start_time = os.time()
   local tail = ""
