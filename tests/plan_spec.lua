@@ -153,4 +153,83 @@ return {
       vim.fn.delete(tmp, "rf")
     end,
   },
+  {
+    name = "nested WinEnter passthrough triggers Snacks Explorer box->list redirect",
+    fn = function()
+      reset_editor()
+      local tmp = vim.fn.tempname()
+      local brain = tmp .. "/brain"
+      local conv_dir = brain .. "/dddddddd-eeee-ffff-0000-111111111111"
+      vim.fn.mkdir(conv_dir, "p")
+      local plan_path = conv_dir .. "/nested_plan.md"
+      vim.fn.writefile({ "# Nested Test" }, plan_path)
+
+      vim.o.columns = 220
+      vim.o.lines = 50
+      agy.setup({ brain_dir = brain, state_file = tmp .. "/width", plan_max_width = 96 })
+
+      -- Simulate Snacks Explorer: left snacks_layout_box + floating snacks_picker_list
+      vim.cmd("topleft 30vnew")
+      local box_win = vim.api.nvim_get_current_win()
+      local box_buf = vim.api.nvim_get_current_buf()
+      vim.bo[box_buf].buftype = "nofile"
+      vim.bo[box_buf].filetype = "snacks_layout_box"
+      vim.wo[box_win].winfixwidth = true
+
+      local list_buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(list_buf, 0, -1, false, { "file1.lua", "file2.lua", "file3.lua" })
+      vim.bo[list_buf].filetype = "snacks_picker_list"
+      local list_win = vim.api.nvim_open_win(list_buf, false, {
+        relative = "win",
+        win = box_win,
+        row = 0,
+        col = 0,
+        width = 30,
+        height = 40,
+      })
+
+      local left_picker = false
+      local aug = vim.api.nvim_create_augroup("MockSnacksExplorer", { clear = true })
+      vim.api.nvim_create_autocmd("WinLeave", {
+        group = aug,
+        callback = function()
+          left_picker = vim.api.nvim_get_current_win() == list_win
+        end,
+      })
+      vim.api.nvim_create_autocmd("WinEnter", {
+        group = aug,
+        buffer = box_buf,
+        nested = true,
+        callback = function()
+          if left_picker then
+            vim.cmd("wincmd l")
+          else
+            vim.api.nvim_set_current_win(list_win)
+          end
+        end,
+      })
+
+      -- Open centered plan in main window
+      assert(agy.open_plan(plan_path) == true)
+      local pwin = vim.api.nvim_get_current_win()
+      assert(vim.api.nvim_win_get_width(pwin) == 96)
+
+      -- Moving left from plan crosses left margin -> box_win -> redirects into list_win!
+      vim.cmd("wincmd h")
+      assert(
+        vim.api.nvim_get_current_win() == list_win,
+        "expected focus in explorer list_win, got win=" .. vim.api.nvim_get_current_win()
+      )
+
+      -- Moving right from list_win crosses left margin -> lands back in plan!
+      vim.cmd("wincmd l")
+      assert(
+        vim.api.nvim_get_current_win() == pwin,
+        "expected focus back in plan win, got win=" .. vim.api.nvim_get_current_win()
+      )
+
+      vim.api.nvim_del_augroup_by_id(aug)
+      vim.fn.delete(tmp, "rf")
+    end,
+  },
 }

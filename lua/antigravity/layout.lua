@@ -230,8 +230,10 @@ function M.sync_plan_margins(plan_win)
   M.margin_state.syncing = false
 end
 
+local passing_focus = false
+
 function M.passthrough_margin_focus()
-  if M.margin_state.syncing then
+  if M.margin_state.syncing or passing_focus then
     return
   end
   local win = vim.api.nvim_get_current_win()
@@ -240,25 +242,29 @@ function M.passthrough_margin_focus()
     return
   end
   local pwin = M.margin_state.plan_win
-  if side == "left" then
-    if M.prev_win == pwin then
-      vim.cmd("wincmd h")
-      if vim.api.nvim_get_current_win() == win and pwin and vim.api.nvim_win_is_valid(pwin) then
+  passing_focus = true
+  pcall(function()
+    if side == "left" then
+      if M.prev_win == pwin then
+        vim.cmd("wincmd h")
+        if vim.api.nvim_get_current_win() == win and pwin and vim.api.nvim_win_is_valid(pwin) then
+          vim.api.nvim_set_current_win(pwin)
+        end
+      elseif pwin and vim.api.nvim_win_is_valid(pwin) then
         vim.api.nvim_set_current_win(pwin)
       end
-    elseif pwin and vim.api.nvim_win_is_valid(pwin) then
-      vim.api.nvim_set_current_win(pwin)
-    end
-  elseif side == "right" then
-    if M.prev_win == pwin then
-      vim.cmd("wincmd l")
-      if vim.api.nvim_get_current_win() == win and pwin and vim.api.nvim_win_is_valid(pwin) then
+    elseif side == "right" then
+      if M.prev_win == pwin then
+        vim.cmd("wincmd l")
+        if vim.api.nvim_get_current_win() == win and pwin and vim.api.nvim_win_is_valid(pwin) then
+          vim.api.nvim_set_current_win(pwin)
+        end
+      elseif pwin and vim.api.nvim_win_is_valid(pwin) then
         vim.api.nvim_set_current_win(pwin)
       end
-    elseif pwin and vim.api.nvim_win_is_valid(pwin) then
-      vim.api.nvim_set_current_win(pwin)
     end
-  end
+  end)
+  passing_focus = false
 end
 
 function M.delete_buf_keep_layout(buf)

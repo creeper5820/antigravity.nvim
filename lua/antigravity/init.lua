@@ -38,6 +38,7 @@ local function setup_autocmds()
 
   vim.api.nvim_create_autocmd("WinEnter", {
     group = group,
+    nested = true,
     callback = layout.passthrough_margin_focus,
   })
 
@@ -73,6 +74,10 @@ local function setup_autocmds()
     group = group,
     callback = function()
       if layout.margin_state.syncing or layout.restoring_agy then
+        return
+      end
+      local win = vim.api.nvim_get_current_win()
+      if vim.api.nvim_win_get_config(win).relative ~= "" then
         return
       end
       layout.lock_layout(120)
