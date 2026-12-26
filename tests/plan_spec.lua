@@ -236,4 +236,51 @@ return {
       vim.fn.delete(tmp, "rf")
     end,
   },
+  {
+    name = "opening plan on LazyVim snacks_dashboard replaces middle dashboard instead of splitting left of Explorer",
+    fn = function()
+      reset_editor()
+      local tmp = vim.fn.tempname()
+      local brain = tmp .. "/brain"
+      local conv_dir = brain .. "/eeeeeeee-ffff-0000-1111-222222222222"
+      vim.fn.mkdir(conv_dir, "p")
+      local plan_path = conv_dir .. "/dash_plan.md"
+      vim.fn.writefile({ "# Dashboard Plan" }, plan_path)
+      local state_file = tmp .. "/width"
+      vim.fn.writefile({ "80" }, state_file)
+
+      vim.o.columns = 240
+      vim.o.lines = 50
+      agy.setup({
+        cmd = { "sh", "-c", "sleep 2" },
+        brain_dir = brain,
+        state_file = state_file,
+        plan_max_width = 96,
+      })
+
+      -- Middle window starts as snacks_dashboard (buftype=nofile)
+      local dash_win = vim.api.nvim_get_current_win()
+      local dash_buf = vim.api.nvim_get_current_buf()
+      vim.bo[dash_buf].buftype = "nofile"
+      vim.bo[dash_buf].filetype = "snacks_dashboard"
+
+      -- Left Explorer + right agy
+      vim.cmd("topleft 40vnew")
+      local exp_win = vim.api.nvim_get_current_win()
+      vim.bo.buftype = "nofile"
+      vim.bo.filetype = "snacks_layout_box"
+      vim.wo[exp_win].winfixwidth = true
+      vim.api.nvim_set_current_win(dash_win)
+      agy.toggle()
+
+      assert(agy.open_plan(plan_path, { focus = true }) == true)
+      local pwin = vim.api.nvim_get_current_win()
+      assert(pwin == dash_win, "plan must replace middle dashboard win, not create a split left of Explorer")
+      local exp_col = vim.api.nvim_win_get_position(exp_win)[2]
+      local plan_col = vim.api.nvim_win_get_position(pwin)[2]
+      assert(plan_col > exp_col, "plan must be to the right of Explorer")
+
+      vim.fn.delete(tmp, "rf")
+    end,
+  },
 }

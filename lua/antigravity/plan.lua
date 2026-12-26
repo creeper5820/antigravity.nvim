@@ -211,7 +211,20 @@ function M.open(filepath, send_fn, opts)
   if target_win then
     vim.api.nvim_set_current_win(target_win)
   else
-    vim.cmd("topleft vsplit")
+    -- Open between left sidebars (Explorer) and right agy sidebar
+    local agy_win
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      if vim.b[vim.api.nvim_win_get_buf(w)].is_antigravity_terminal then
+        agy_win = w
+        break
+      end
+    end
+    if agy_win then
+      vim.api.nvim_set_current_win(agy_win)
+      vim.cmd("leftabove vsplit")
+    else
+      vim.cmd("botright vsplit")
+    end
     target_win = vim.api.nvim_get_current_win()
   end
 

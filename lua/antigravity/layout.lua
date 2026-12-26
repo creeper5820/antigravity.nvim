@@ -66,6 +66,12 @@ function M.find_main_win()
     NvimTree = true,
     antigravity_margin = true,
   }
+  local dashboard_ft = {
+    snacks_dashboard = true,
+    dashboard = true,
+    alpha = true,
+    ministarter = true,
+  }
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     local win_cfg = vim.api.nvim_win_get_config(win)
     local buf = vim.api.nvim_win_get_buf(win)
@@ -73,7 +79,7 @@ function M.find_main_win()
     local ft = vim.bo[buf].filetype
     if
       win_cfg.relative == ""
-      and (bt == "" or vim.b[buf].is_antigravity_plan)
+      and (bt == "" or vim.b[buf].is_antigravity_plan or dashboard_ft[ft])
       and not skip_ft[ft]
       and not vim.w[win].agy_pad_side
       and not vim.wo[win].winfixbuf
