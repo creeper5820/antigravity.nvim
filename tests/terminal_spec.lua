@@ -294,7 +294,7 @@ return {
       end, 20)
       assert(snapped, "expected agy cursor snapped to bottom line " .. last .. " on WinLeave")
 
-      -- 2. Manually scrolled up to line 20 in normal mode, leave agy -> stays at line 20
+      -- 2. Manually scrolled up to line 20 in normal mode, leave & re-enter agy -> stays at line 20 in normal mode
       vim.api.nvim_set_current_win(agy_win)
       vim.cmd("stopinsert")
       vim.api.nvim_win_set_cursor(agy_win, { 20, 0 })
@@ -302,7 +302,13 @@ return {
       vim.wait(100, function()
         return false
       end)
-      assert(vim.api.nvim_win_get_cursor(agy_win)[1] == 20, "manual scrollback at line 20 must be preserved")
+      assert(vim.api.nvim_win_get_cursor(agy_win)[1] == 20, "manual scrollback at line 20 must be preserved on leave")
+      vim.cmd("wincmd l")
+      vim.wait(80, function()
+        return false
+      end)
+      assert(vim.api.nvim_win_get_cursor(agy_win)[1] == 20, "manual scrollback at line 20 must be preserved on re-enter")
+      assert(vim.fn.mode() == "n", "re-entering scrolled-up agy must stay in normal mode")
 
       -- 3. Resize while at input box (last - 2) -> snaps to last line
       vim.api.nvim_set_current_win(agy_win)

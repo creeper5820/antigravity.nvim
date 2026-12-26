@@ -60,13 +60,14 @@ local function setup_autocmds()
       end
       local win = vim.api.nvim_get_current_win()
       local buf = vim.api.nvim_win_get_buf(win)
-      if vim.b[buf].is_antigravity_terminal and layout.prev_win ~= win then
+      if vim.b[buf].is_antigravity_terminal and layout.prev_win ~= win and terminal.is_at_bottom(win, buf) then
         vim.defer_fn(function()
           if
             vim.api.nvim_win_is_valid(win)
             and vim.api.nvim_get_current_win() == win
             and vim.api.nvim_win_get_buf(win) == buf
             and vim.b[buf].is_antigravity_terminal
+            and terminal.is_at_bottom(win, buf)
             and vim.fn.mode() ~= "t"
           then
             vim.cmd("startinsert")
