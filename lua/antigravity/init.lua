@@ -20,6 +20,9 @@ local config = vim.deepcopy(defaults)
 local comment_ns = vim.api.nvim_create_namespace("AntigravityPlanComments")
 local last_opened_mtime = {}
 local prev_win = nil
+local last_columns = vim.o.columns
+local layout_lock_until = 0
+local restoring_agy = false
 local margin_state = {
   plan_win = nil,
   left_win = nil,
@@ -27,6 +30,10 @@ local margin_state = {
   buf = nil,
   syncing = false,
 }
+
+local function lock_layout(ms)
+  layout_lock_until = math.max(layout_lock_until, vim.uv.hrtime() + (ms or 120) * 1e6)
+end
 
 local function strip_ansi(str)
   return (str:gsub("\27%[[0-9;?]*[ -/]*[@-~]", ""))
@@ -154,6 +161,7 @@ local function clear_plan_margins()
   if margin_state.syncing then
     return
   end
+  lock_layout(100)
   margin_state.syncing = true
   pcall(function()
     local pwin = margin_state.plan_win
@@ -217,6 +225,7 @@ local function sync_plan_margins(plan_win)
   local left_w = math.floor(extra / 2)
   local right_w = extra - left_w
 
+  lock_layout(100)
   margin_state.syncing = true
   pcall(function()
     local orig_win = vim.api.nvim_get_current_win()
@@ -522,6 +531,7 @@ function M.toggle()
     local new_win = vim.api.nvim_get_current_win()
     vim.api.nvim_win_set_buf(new_win, buf)
     configure_agy_win(new_win, buf)
+    lock_layout(100)
     vim.api.nvim_win_set_width(new_win, load_width())
     vim.cmd("startinsert")
     return
@@ -568,8 +578,28 @@ function M.toggle()
 
   vim.b[new_buf].is_antigravity_terminal = true
   configure_agy_win(new_win, new_buf)
+  lock_layout(100)
   vim.api.nvim_win_set_width(new_win, load_width())
   vim.cmd("startinsert")
+end
+
+local function restore_agy_width()
+  if restoring_agy then
+    return
+  end
+  local buf = find_buf()
+  local agy_win = buf and vim.fn.bufwinid(buf) or -1
+  restoring_agy = true
+  lock_layout(120)
+  pcall(function()
+    if agy_win ~= -1 and vim.api.nvim_win_is_valid(agy_win) and has_other_normal_win(agy_win) then
+      vim.api.nvim_win_set_width(agy_win, load_width())
+    end
+    if margin_state.plan_win and vim.api.nvim_win_is_valid(margin_state.plan_win) then
+      sync_plan_margins(margin_state.plan_win)
+    end
+  end)
+  restoring_agy = false
 end
 
 function M.setup(opts)
@@ -649,6 +679,17 @@ function M.setup(opts)
     end,
   })
 
+  vim.api.nvim_create_autocmd("WinNew", {
+    group = group,
+    callback = function()
+      if margin_state.syncing or restoring_agy then
+        return
+      end
+      lock_layout(120)
+      vim.schedule(restore_agy_width)
+    end,
+  })
+
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
     callback = function(ev)
@@ -656,13 +697,35 @@ function M.setup(opts)
       if closed and closed == margin_state.plan_win then
         vim.schedule(clear_plan_margins)
       end
+      if not margin_state.syncing and not restoring_agy then
+        lock_layout(120)
+        vim.schedule(restore_agy_width)
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("VimResized", {
+    group = group,
+    callback = function()
+      last_columns = vim.o.columns
+      lock_layout(150)
+      vim.schedule(restore_agy_width)
     end,
   })
 
   vim.api.nvim_create_autocmd("WinResized", {
     group = group,
     callback = function()
-      if margin_state.syncing then
+      if margin_state.syncing or restoring_agy then
+        return
+      end
+      if vim.o.columns ~= last_columns then
+        last_columns = vim.o.columns
+        lock_layout(150)
+        vim.schedule(restore_agy_width)
+        return
+      end
+      if vim.uv.hrtime() < layout_lock_until then
         return
       end
       local wins = vim.v.event and vim.v.event.windows or { vim.api.nvim_get_current_win() }
