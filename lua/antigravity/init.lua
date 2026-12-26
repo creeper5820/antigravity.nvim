@@ -88,6 +88,8 @@ local function configure_agy_win(win, buf)
   vim.wo[win].relativenumber = false
   vim.wo[win].signcolumn = "no"
   vim.wo[win].statuscolumn = ""
+  vim.wo[win].sidescrolloff = 0
+  vim.wo[win].scrolloff = 0
   local pad = math.min(math.max(math.floor(tonumber(config.padding_left) or 0), 0), 9)
   vim.wo[win].foldcolumn = tostring(pad)
   if pad > 0 then
@@ -112,7 +114,7 @@ local function find_main_win()
     local buf = vim.api.nvim_win_get_buf(win)
     local bt = vim.bo[buf].buftype
     local ft = vim.bo[buf].filetype
-    if win_cfg.relative == "" and bt == "" and not skip_ft[ft] and not vim.w[win].agy_pad_side then
+    if win_cfg.relative == "" and (bt == "" or vim.b[buf].is_antigravity_plan) and not skip_ft[ft] and not vim.w[win].agy_pad_side then
       return win
     end
   end
@@ -452,6 +454,36 @@ function M.send_to_agy(text)
   return false
 end
 
+local function find_plan_buf(abs_path)
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) and vim.b[b].is_antigravity_plan and vim.b[b].agy_plan_path == abs_path then
+      return b
+    end
+  end
+  return nil
+end
+
+local function cleanup_ephemeral_bufs(include_brain_files)
+  clear_plan_margins()
+  local brain_prefix = vim.fn.fnamemodify(config.brain_dir, ":p")
+  if brain_prefix:sub(-1) ~= "/" then
+    brain_prefix = brain_prefix .. "/"
+  end
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) then
+      local name = vim.api.nvim_buf_get_name(b)
+      local is_temp = vim.b[b].is_antigravity_plan
+        or name:match("^antigravity%-comment://")
+        or name:match("^antigravity%-plan://")
+        or name:match("antigravity%-prompt")
+        or (include_brain_files and name:sub(1, #brain_prefix) == brain_prefix and name:match("%.md$"))
+      if is_temp then
+        delete_buf_keep_layout(b)
+      end
+    end
+  end
+end
+
 function M.open_plan(filepath)
   if not filepath or filepath == "" or vim.fn.filereadable(filepath) ~= 1 then
     vim.notify("Plan file not readable: " .. tostring(filepath), vim.log.levels.WARN)
@@ -459,6 +491,12 @@ function M.open_plan(filepath)
   end
 
   local abs_path = vim.fn.fnamemodify(filepath, ":p")
+  local ok_read, file_lines = pcall(vim.fn.readfile, abs_path)
+  if not ok_read then
+    vim.notify("Failed to read plan: " .. tostring(abs_path), vim.log.levels.WARN)
+    return false
+  end
+
   local target_win = find_main_win()
   if target_win then
     vim.api.nvim_set_current_win(target_win)
@@ -467,17 +505,25 @@ function M.open_plan(filepath)
     target_win = vim.api.nvim_get_current_win()
   end
 
-  local existing = vim.fn.bufnr(abs_path)
-  if existing ~= -1 and vim.api.nvim_buf_is_valid(existing) then
-    vim.api.nvim_win_set_buf(target_win, existing)
-    vim.cmd("silent! checktime")
-  else
-    vim.cmd("silent view " .. vim.fn.fnameescape(abs_path))
+  local buf = find_plan_buf(abs_path)
+  if not buf then
+    buf = vim.api.nvim_create_buf(true, false)
+    local conv_short = vim.fn.fnamemodify(abs_path, ":h:t"):sub(1, 8)
+    local fname = vim.fn.fnamemodify(abs_path, ":t")
+    pcall(vim.api.nvim_buf_set_name, buf, string.format("antigravity-plan://%s/%s", conv_short, fname))
   end
 
-  local buf = vim.api.nvim_get_current_buf()
+  vim.api.nvim_win_set_buf(target_win, buf)
   vim.b[buf].is_antigravity_plan = true
+  vim.b[buf].agy_plan_path = abs_path
+  vim.bo[buf].buftype = "nofile"
+  vim.bo[buf].bufhidden = "hide"
+  vim.bo[buf].swapfile = false
   vim.bo[buf].buflisted = true
+  vim.bo[buf].readonly = false
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, file_lines)
+  vim.bo[buf].modified = false
   vim.bo[buf].filetype = "markdown"
   vim.bo[buf].readonly = true
   vim.bo[buf].modifiable = false
@@ -1032,6 +1078,40 @@ function M.setup(opts)
         lock_layout(120)
         vim.schedule(restore_agy_width)
       end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "PersistenceSavePre",
+    callback = function()
+      cleanup_ephemeral_bufs(true)
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("VimLeavePre", {
+    group = group,
+    callback = function()
+      cleanup_ephemeral_bufs(true)
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "PersistenceLoadPost",
+    callback = function()
+      vim.schedule(function()
+        cleanup_ephemeral_bufs(true)
+      end)
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("SessionLoadPost", {
+    group = group,
+    callback = function()
+      vim.schedule(function()
+        cleanup_ephemeral_bufs(true)
+      end)
     end,
   })
 
