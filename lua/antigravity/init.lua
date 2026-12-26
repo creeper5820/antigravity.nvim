@@ -12,6 +12,8 @@ local defaults = {
   auto_open_plan = true,
   buflisted = false,
   plan_max_width = 96,
+  padding_left = 2,
+  comment_icon = "󰆉",
 }
 
 local config = vim.deepcopy(defaults)
@@ -75,6 +77,16 @@ local function configure_agy_win(win, buf)
   pcall(function()
     vim.wo[win].winfixbuf = true
   end)
+  vim.wo[win].number = false
+  vim.wo[win].relativenumber = false
+  vim.wo[win].signcolumn = "no"
+  vim.wo[win].foldcolumn = "0"
+  local pad = tonumber(config.padding_left) or 0
+  if pad > 0 then
+    vim.wo[win].statuscolumn = "%#Normal#" .. string.rep(" ", pad)
+  else
+    vim.wo[win].statuscolumn = ""
+  end
   vim.bo[buf].buflisted = config.buflisted
 end
 
@@ -291,7 +303,7 @@ local function render_comments(buf, comments)
       or string.format("L%d-L%d", item.start_line, item.end_line)
     vim.api.nvim_buf_set_extmark(buf, comment_ns, line, 0, {
       virt_lines = {
-        { { string.format("  💬 [%s] %s", range_label, item.text), "DiagnosticInfo" } },
+        { { string.format("  %s [%s] %s", config.comment_icon, range_label, item.text), "DiagnosticInfo" } },
       },
     })
   end
@@ -344,11 +356,29 @@ function M.open_plan(filepath)
   vim.wo[target_win].wrap = true
   vim.wo[target_win].linebreak = true
   vim.wo[target_win].breakindent = true
+  vim.wo[target_win].conceallevel = 2
+  vim.wo[target_win].concealcursor = "nvic"
   pcall(vim.diagnostic.enable, false, { bufnr = buf })
 
   local ok_rm, rm = pcall(require, "render-markdown")
   if ok_rm then
-    if type(rm.buf_enable) == "function" then
+    local ok_state, rm_state = pcall(require, "render-markdown.state")
+    if ok_state and rm_state.cache then
+      rm_state.cache[buf] = nil
+    end
+    if type(rm.render) == "function" then
+      pcall(rm.render, {
+        buf = buf,
+        win = target_win,
+        config = {
+          anti_conceal = { enabled = false },
+          render_modes = true,
+          win_options = {
+            concealcursor = { rendered = "nvic" },
+          },
+        },
+      })
+    elseif type(rm.buf_enable) == "function" then
       pcall(rm.buf_enable)
     elseif type(rm.enable) == "function" then
       pcall(rm.enable)
@@ -409,8 +439,10 @@ function M.open_plan(filepath)
       payload = table.concat(lines, "\n")
     end
     M.send_to_agy(payload)
-    vim.b[buf].agy_plan_comments = nil
-    delete_buf_keep_layout(buf)
+    comments = {}
+    vim.b[buf].agy_plan_comments = comments
+    render_comments(buf, comments)
+    vim.notify("Submitted review to agy")
   end, { buffer = buf, desc = "Submit plan review to agy" })
 
   vim.keymap.set("n", "q", function()
@@ -599,7 +631,15 @@ function M.setup(opts)
       if vim.w[win].agy_pad_side then
         return
       end
-      if vim.b[ev.buf].is_antigravity_plan then
+      if vim.b[ev.buf].is_antigravity_terminal then
+        vim.schedule(function()
+          if vim.api.nvim_win_is_valid(win) and vim.api.nvim_buf_is_valid(ev.buf) then
+            configure_agy_win(win, ev.buf)
+          end
+        end)
+      elseif vim.b[ev.buf].is_antigravity_plan then
+        vim.wo[win].conceallevel = 2
+        vim.wo[win].concealcursor = "nvic"
         vim.schedule(function()
           sync_plan_margins(win)
         end)

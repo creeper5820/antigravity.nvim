@@ -31,6 +31,8 @@ require("antigravity").setup({
   auto_open_plan = true,
   buflisted = false, -- sidebar behavior like Explorer; set true to show in bufferline
   plan_max_width = 96, -- centered reading width for plan view; set 0/false to disable
+  padding_left = 2, -- left inner padding (columns) for the agy terminal split
+  comment_icon = "󰆉", -- Nerd Font icon for inline review comments
 })
 ```
 
@@ -42,5 +44,5 @@ require("antigravity").setup({
 - **Auto-open plans (multi-instance isolated)**: Each `agy` terminal monitors only its own PTY `stdout` for newly written/updated `brain/<conv-id>/*.md` paths (`mtime >= term_start_time`), so multiple parallel `agy` sessions and resumed sessions never interfere with each other.
 - **Plan review keymaps** (inside the plan buffer):
   - `c` (`n` / `x`): Add an inline review comment on the current line or visual selection.
-  - `s` (`n`): Confirm and submit all comments (or approval if none) directly to `agy`, then close the plan buffer without collapsing the editor layout.
+  - `s` (`n`): Confirm and submit all comments (or approval if none) directly to `agy`, clearing submitted comments while keeping the plan buffer open.
   - `q` (`n`): Confirm and quit the plan buffer without submitting.
