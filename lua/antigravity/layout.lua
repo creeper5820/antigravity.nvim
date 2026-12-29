@@ -47,7 +47,13 @@ function M.has_other_normal_win(exclude_win)
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     if win ~= exclude_win and vim.api.nvim_win_is_valid(win) then
       local win_cfg = vim.api.nvim_win_get_config(win)
-      if win_cfg.relative == "" and not vim.w[win].agy_pad_side then
+      local buf = vim.api.nvim_win_get_buf(win)
+      if
+        win_cfg.relative == ""
+        and not vim.w[win].agy_pad_side
+        and not vim.w[win].is_antigravity_status
+        and not vim.b[buf].is_antigravity_status
+      then
         return true
       end
     end
@@ -65,6 +71,7 @@ function M.find_main_win()
     ["neo-tree"] = true,
     NvimTree = true,
     antigravity_margin = true,
+    antigravity_status = true,
   }
   local dashboard_ft = {
     snacks_dashboard = true,
@@ -303,7 +310,9 @@ function M.delete_buf_keep_layout(buf)
 
   local info = vim.fn.getbufinfo({ buflisted = 1 })
   info = vim.tbl_filter(function(b)
-    return b.bufnr ~= buf and not vim.b[b.bufnr].is_antigravity_terminal
+    return b.bufnr ~= buf
+      and not vim.b[b.bufnr].is_antigravity_terminal
+      and not vim.b[b.bufnr].is_antigravity_status
   end, info)
   table.sort(info, function(a, b)
     return a.lastused > b.lastused
@@ -321,6 +330,7 @@ function M.delete_buf_keep_layout(buf)
         and vim.api.nvim_buf_is_valid(alt)
         and vim.bo[alt].buflisted
         and not vim.b[alt].is_antigravity_terminal
+        and not vim.b[alt].is_antigravity_status
       then
         next_buf = alt
       end
@@ -335,6 +345,14 @@ end
 
 function M.cleanup_ephemeral_bufs(include_brain_files)
   M.clear_plan_margins()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if vim.api.nvim_win_is_valid(win) then
+      local wbuf = vim.api.nvim_win_get_buf(win)
+      if vim.w[win].is_antigravity_status or vim.b[wbuf].is_antigravity_status then
+        pcall(vim.api.nvim_win_close, win, true)
+      end
+    end
+  end
   local brain_prefix = vim.fn.fnamemodify(config.values.brain_dir, ":p")
   if brain_prefix:sub(-1) ~= "/" then
     brain_prefix = brain_prefix .. "/"
@@ -342,13 +360,17 @@ function M.cleanup_ephemeral_bufs(include_brain_files)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_valid(b) then
       local name = vim.api.nvim_buf_get_name(b)
-      local is_temp = vim.b[b].is_antigravity_plan
-        or name:match("^antigravity%-comment://")
-        or name:match("^antigravity%-plan://")
-        or name:match("antigravity%-prompt")
-        or (include_brain_files and name:sub(1, #brain_prefix) == brain_prefix and name:match("%.md$"))
-      if is_temp then
-        M.delete_buf_keep_layout(b)
+      if vim.b[b].is_antigravity_status or name:match("^antigravity%-status://") then
+        pcall(vim.api.nvim_buf_delete, b, { force = true })
+      else
+        local is_temp = vim.b[b].is_antigravity_plan
+          or name:match("^antigravity%-comment://")
+          or name:match("^antigravity%-plan://")
+          or name:match("antigravity%-prompt")
+          or (include_brain_files and name:sub(1, #brain_prefix) == brain_prefix and name:match("%.md$"))
+        if is_temp then
+          M.delete_buf_keep_layout(b)
+        end
       end
     end
   end

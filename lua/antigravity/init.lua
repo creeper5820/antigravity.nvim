@@ -1,6 +1,7 @@
 local config = require("antigravity.config")
 local layout = require("antigravity.layout")
 local plan = require("antigravity.plan")
+local status = require("antigravity.status")
 local terminal = require("antigravity.terminal")
 
 local M = {}
@@ -25,6 +26,14 @@ function M.toggle()
   return terminal.toggle(function(path)
     return M.open_plan(path, { focus = false })
   end)
+end
+
+function M.toggle_status()
+  return status.toggle(terminal.find_win())
+end
+
+function M.refresh_status()
+  return status.refresh_quota(true)
 end
 
 local function setup_autocmds()
@@ -108,7 +117,7 @@ local function setup_autocmds()
   vim.api.nvim_create_autocmd("WinNew", {
     group = group,
     callback = function()
-      if layout.margin_state.syncing or layout.restoring_agy then
+      if layout.margin_state.syncing or layout.restoring_agy or status.syncing then
         return
       end
       local win = vim.api.nvim_get_current_win()
@@ -124,13 +133,26 @@ local function setup_autocmds()
     group = group,
     callback = function(ev)
       local closed = tonumber(ev.match)
-      if closed and vim.api.nvim_win_is_valid(closed) and vim.api.nvim_win_get_config(closed).relative ~= "" then
-        return
+      local closed_is_agy = false
+      if closed and vim.api.nvim_win_is_valid(closed) then
+        if vim.api.nvim_win_get_config(closed).relative ~= "" then
+          return
+        end
+        local cbuf = vim.api.nvim_win_get_buf(closed)
+        closed_is_agy = vim.b[cbuf].is_antigravity_terminal == true
+      end
+      if closed then
+        status.on_win_closed(closed)
+      end
+      if closed_is_agy then
+        vim.schedule(function()
+          status.close()
+        end)
       end
       if closed and closed == layout.margin_state.plan_win then
         vim.schedule(layout.clear_plan_margins)
       end
-      if not layout.margin_state.syncing and not layout.restoring_agy then
+      if not layout.margin_state.syncing and not layout.restoring_agy and not status.syncing then
         layout.lock_layout(120)
         vim.schedule(terminal.restore_width)
       end
@@ -148,7 +170,15 @@ local function setup_autocmds()
   vim.api.nvim_create_autocmd("VimLeavePre", {
     group = group,
     callback = function()
+      status.cleanup()
       layout.cleanup_ephemeral_bufs(true)
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = group,
+    callback = function()
+      status.setup_highlights()
     end,
   })
 
@@ -183,7 +213,7 @@ local function setup_autocmds()
   vim.api.nvim_create_autocmd("WinResized", {
     group = group,
     callback = function()
-      if layout.margin_state.syncing or layout.restoring_agy then
+      if layout.margin_state.syncing or layout.restoring_agy or status.syncing then
         return
       end
       if vim.o.columns ~= layout.last_columns then
@@ -196,6 +226,8 @@ local function setup_autocmds()
         return
       end
       local wins = vim.v.event and vim.v.event.windows or { vim.api.nvim_get_current_win() }
+      local status_win = status.win_id()
+      local need_status_render = false
       for _, win in ipairs(wins) do
         if vim.api.nvim_win_is_valid(win) then
           local buf = vim.api.nvim_win_get_buf(win)
@@ -208,8 +240,14 @@ local function setup_autocmds()
                 terminal.scroll_to_bottom(win, buf)
               end)
             end
+            need_status_render = true
+          elseif status_win and win == status_win then
+            need_status_render = true
           end
         end
+      end
+      if need_status_render and status.is_open() then
+        vim.schedule(status.render)
       end
       if layout.margin_state.plan_win and vim.api.nvim_win_is_valid(layout.margin_state.plan_win) then
         vim.schedule(function()
@@ -238,6 +276,10 @@ local function setup_commands_and_keymaps()
       else
         M.pick_plan()
       end
+    elseif sub == "status" then
+      M.toggle_status()
+    elseif sub == "status-refresh" then
+      M.refresh_status()
     else
       vim.notify("Unknown Agy subcommand: " .. sub, vim.log.levels.WARN)
     end
@@ -246,11 +288,11 @@ local function setup_commands_and_keymaps()
     complete = function(_, line)
       local parts = vim.split(line, "%s+", { trimempty = true })
       if #parts <= 2 then
-        return { "toggle", "open-plan" }
+        return { "toggle", "open-plan", "status", "status-refresh" }
       end
       return {}
     end,
-    desc = "Antigravity (agy) commands: toggle | open-plan [path]",
+    desc = "Antigravity (agy) commands: toggle | open-plan [path] | status | status-refresh",
   })
 
   vim.cmd([[cnoreabbrev <expr> agy (getcmdtype() == ':' && getcmdline() == 'agy') ? 'Agy' : 'agy']])
@@ -266,10 +308,17 @@ local function setup_commands_and_keymaps()
       desc = "Open Antigravity plan picker",
     })
   end
+
+  if cfg.status_keymap then
+    vim.keymap.set("n", cfg.status_keymap, M.toggle_status, {
+      desc = "Toggle Antigravity bottom status window",
+    })
+  end
 end
 
 function M.setup(opts)
   config.setup(opts)
+  status.setup_highlights()
   layout.last_columns = vim.o.columns
   setup_autocmds()
   setup_commands_and_keymaps()

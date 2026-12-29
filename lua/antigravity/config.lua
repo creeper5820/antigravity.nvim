@@ -15,6 +15,23 @@ M.defaults = {
   plan_max_width = 96,
   padding_left = 2,
   comment_icon = "󰆉",
+  status_keymap = false,
+  status = {
+    enabled = true,
+    height = "auto",
+    stack_with_default = true,
+    inject_statusline = true,
+    quota_interval = 60,
+    quota_debounce = 10,
+    show_all_groups = false,
+    bar_filled = "■",
+    bar_empty = "■",
+    max_bar_width = 48,
+    bar_empty_blend = 0.16,
+    hide_split_separator = false,
+    usage_cmd = nil,
+    settings_file = vim.fn.expand("~/.gemini/antigravity-cli/settings.json"),
+  },
 }
 
 M.values = vim.deepcopy(M.defaults)

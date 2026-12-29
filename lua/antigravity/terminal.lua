@@ -1,5 +1,6 @@
 local config = require("antigravity.config")
 local layout = require("antigravity.layout")
+local status = require("antigravity.status")
 
 local M = {}
 
@@ -14,6 +15,18 @@ function M.find_buf()
     if vim.api.nvim_buf_is_valid(buf) and vim.b[buf].is_antigravity_terminal then
       return buf
     end
+  end
+  return nil
+end
+
+function M.find_win()
+  local buf = M.find_buf()
+  if not buf then
+    return nil
+  end
+  local win = vim.fn.bufwinid(buf)
+  if win ~= -1 and vim.api.nvim_win_is_valid(win) then
+    return win
   end
   return nil
 end
@@ -93,6 +106,7 @@ function M.restore_width()
       if at_bottom then
         M.scroll_to_bottom(agy_win, buf)
       end
+      status.restore_height()
     end
     if layout.margin_state.plan_win and vim.api.nvim_win_is_valid(layout.margin_state.plan_win) then
       layout.sync_plan_margins(layout.margin_state.plan_win)
@@ -124,7 +138,8 @@ function M.toggle(on_plan_detected)
       if layout.has_other_normal_win(win) then
         layout.save_width(vim.api.nvim_win_get_width(win))
       end
-      vim.api.nvim_win_close(win, false)
+      status.close()
+      pcall(vim.api.nvim_win_close, win, false)
       return
     end
     vim.cmd(cfg.position .. " vsplit")
@@ -133,6 +148,9 @@ function M.toggle(on_plan_detected)
     M.configure_win(new_win, buf)
     layout.lock_layout(100)
     vim.api.nvim_win_set_width(new_win, layout.load_width())
+    if cfg.status and cfg.status.enabled and not status.is_user_hidden() then
+      status.open(new_win)
+    end
     vim.cmd("startinsert")
     return
   end
@@ -147,8 +165,9 @@ function M.toggle(on_plan_detected)
 
   local term_start_time = os.time()
   local tail = ""
+  local launch_cmd, status_gen = status.prepare_launch(cfg.cmd)
 
-  vim.fn.jobstart(cfg.cmd, {
+  vim.fn.jobstart(launch_cmd, {
     term = true,
     on_stdout = function(_, data)
       if not data then
@@ -179,6 +198,11 @@ function M.toggle(on_plan_detected)
         end)
       end
     end,
+    on_exit = function()
+      vim.schedule(function()
+        status.on_agy_exit(status_gen)
+      end)
+    end,
   })
 
   vim.b[new_buf].is_antigravity_terminal = true
@@ -187,6 +211,14 @@ function M.toggle(on_plan_detected)
   if vim.api.nvim_win_get_width(new_win) ~= target_w then
     layout.lock_layout(100)
     vim.api.nvim_win_set_width(new_win, target_w)
+  end
+  if cfg.status and cfg.status.enabled then
+    status.start_watcher(function(conv_id)
+      if vim.api.nvim_buf_is_valid(new_buf) then
+        vim.b[new_buf].agy_conv_id = conv_id
+      end
+    end)
+    status.open(new_win)
   end
   vim.cmd("startinsert")
 end

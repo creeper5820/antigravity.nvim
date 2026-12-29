@@ -4,6 +4,7 @@ local specs = {
   "tests/terminal_spec.lua",
   "tests/plan_spec.lua",
   "tests/comments_spec.lua",
+  "tests/status_spec.lua",
 }
 
 local total, passed, failed = 0, 0, 0

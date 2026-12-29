@@ -65,12 +65,13 @@ return {
       assert(vim.api.nvim_get_current_buf() == pbuf)
       assert(vim.api.nvim_buf_get_lines(pbuf, 0, 1, false)[1] == "# Plan v2")
 
-      -- Switching to regular buffer clears margins
+      -- Switching to regular buffer clears margins (keeps main + agy + status = 3 wins)
       vim.cmd("enew")
       vim.wait(100, function()
-        return #vim.api.nvim_list_wins() == 2
+        return layout.margin_state.left_win == nil and layout.margin_state.right_win == nil
       end, 20)
-      assert(#vim.api.nvim_list_wins() == 2, "margins should clear on regular buffer")
+      assert(layout.margin_state.left_win == nil and layout.margin_state.right_win == nil, "margins should clear")
+      assert(#vim.api.nvim_list_wins() == 3, "expected main + agy + status windows")
 
       vim.fn.delete(tmp, "rf")
     end,
@@ -116,7 +117,7 @@ return {
       vim.fn.confirm = orig_confirm
 
       assert(not vim.api.nvim_buf_is_valid(pbuf), "plan buf should be deleted")
-      assert(#vim.api.nvim_list_wins() == 2, "main window must stay open")
+      assert(#vim.api.nvim_list_wins() == 3, "main, agy, and status windows must stay open")
       assert(vim.api.nvim_win_get_width(agy_win) == 60, "agy must not expand to fullscreen")
 
       vim.fn.delete(tmp, "rf")
